@@ -57,7 +57,7 @@ This puts it in `~/.local/bin`. On Windows, use it inside WSL. There is no versi
 | `mendra history data.jsonl` | Verifies a ledger and shows what happened |
 | `mendra add github.com/name/package` | Uses a package. Also `remove`, `install`, `update`, `packages` |
 
-Learn the [language](docs/language.md), [repair](docs/repair.md), [web servers](docs/web.md), [databases](docs/database.md), the [library](docs/library.md) and [packages](docs/packages.md). For VS Code, copy `editors/vscode` to `~/.vscode/extensions/mendra`: it shows mistakes as you type, completes names and tidies the file.
+Learn the [language](docs/language.md), [repair](docs/repair.md), [web servers](docs/web.md), [databases](docs/database.md), the [library](docs/library.md) and [packages](docs/packages.md). For VS Code, install [Mendra from the Marketplace](https://marketplace.visualstudio.com/items?itemName=singhji-tech.mendra), or run `code --install-extension singhji-tech.mendra`: it shows mistakes as you type, completes names and tidies the file when you save.
 
 ## A database without a driver
 
