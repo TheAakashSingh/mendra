@@ -4,7 +4,7 @@ import { MendraError } from './syntax.js';
 import { emitC } from './emit-c.js';
 import { Packages, newPkg } from './packages.js';
 import { format } from './format.js';
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const HELP = `Mendra ${VERSION}
 
   mendra run app.mdr [--ledger data.jsonl] [words]   run a program

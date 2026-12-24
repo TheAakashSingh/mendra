@@ -1,6 +1,6 @@
 {
   "name": "mendra",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "A general-purpose programming language where wrong decisions can be repaired.",
   "type": "module",

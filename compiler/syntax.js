@@ -74,32 +74,44 @@ export function lex(src, base = { line: 1, col: 1 }, inline = false, notes = nul
   return toks;
 
   function lexString() {
-    const start = at(), p0 = i; let p = i + 1, buf = ''; const parts = [];
-    for (;;) {
-      const ch = src[p];
-      if (ch === undefined || ch === '\n') throw new MendraError('M007', 'This text never ends', start, 'Add a closing double quote.');
-      if (ch === '"') break;
-      if (ch === '\\') {
-        const e = src[p + 1], map = { n: '\n', t: '\t', r: '\r', '"': '"', '\\': '\\', '{': '{', '}': '}' };
-        if (!(e in map)) throw new MendraError('M008', `Unknown escape \\${e}`, at(p), 'Use \\n, \\r, \\t, \\", \\\\, \\{ or \\}.');
-        buf += map[e]; p += 2; continue;
-      }
-      if (ch === '{') {
-        let q = p + 1; const open = ['{']; // a stack, because a text in here can hold { } and texts of its own
-        for (; open.length; q++) {
-          const x = src[q], top = open.at(-1);
-          if (x === undefined || x === '\n' || open.length > 400) throw new MendraError('M009', 'The { in this text is never closed', at(p), 'Write \\{ if you want a real brace.');
-          if (top === '"') { if (x === '\\') q++; else if (x === '"') open.pop(); else if (x === '{') open.push('{'); }
-          else if (x === '"' || x === '{') open.push(x); else if (x === '}') open.pop();
+    const start = at(), p0 = i, parts = []; let buf = '';
+    const scan = (p, end) => { // one line of text, up to its closing quote, or up to end
+      for (;;) {
+        const ch = src[p];
+        if (p === end) return p;
+        if (ch === undefined || ch === '\n') throw new MendraError('M007', 'This text never ends', start, 'Add a closing double quote. For a text of several lines, use """ on lines of their own.');
+        if (ch === '"' && end === undefined) return p;
+        if (ch === '\\') {
+          const e = src[p + 1], map = { n: '\n', t: '\t', r: '\r', '"': '"', '\\': '\\', '{': '{', '}': '}' };
+          if (!Object.hasOwn(map, e)) throw new MendraError('M008', `Unknown escape \\${e}`, at(p), 'Use \\n, \\r, \\t, \\", \\\\, \\{ or \\}.');
+          buf += map[e]; p += 2; continue;
         }
-        const code = src.slice(p + 1, q - 1);
-        if (!code.trim()) throw new MendraError('M010', 'There is nothing between { and }', at(p));
-        parts.push(buf); buf = ''; parts.push({ code, ...at(p + 1) }); p = q; continue;
+        if (ch === '{') {
+          let q = p + 1; const open = ['{']; // a stack, because a text in here can hold { } and texts of its own
+          for (; open.length; q++) {
+            const x = src[q], top = open.at(-1);
+            if (x === undefined || x === '\n' || open.length > 400) throw new MendraError('M009', 'The { in this text is never closed', at(p), 'Write \\{ if you want a real brace.');
+            if (top === '"') { if (x === '\\') q++; else if (x === '"') open.pop(); else if (x === '{') open.push('{'); }
+            else if (x === '"' || x === '{') open.push(x); else if (x === '}') open.pop();
+          }
+          const code = src.slice(p + 1, q - 1);
+          if (!code.trim()) throw new MendraError('M010', 'There is nothing between { and }', at(p));
+          parts.push(buf); buf = ''; parts.push({ code, ...at(p + 1) }); p = q; continue;
+        }
+        buf += ch; p++;
       }
-      buf += ch; p++;
-    }
+    };
+    let p, block = /"""[ \t]*\r?\n/y; block.lastIndex = p0; const m = inline ? null : block.exec(src);
+    if (m) { // a text of several lines. The closing """ shows how far it is indented
+      const first = p0 + m[0].length, close = /^([ ]*)"""/gm; close.lastIndex = first; const z = close.exec(src); if (!z) throw new MendraError('M007', 'This text never ends', start, 'Close it with """ on a line of its own.');
+      const pad = z[1]; p = first; for (let n = 0; p < z.index; n++) {
+        line++; lineStart = p; if (n) buf += '\n'; let e = src.indexOf('\n', p); const next = e + 1; if (src[e - 1] === '\r') e--;
+        if (src.slice(p, e).trim() === '') { p = next; continue; } if (!src.startsWith(pad, p)) throw new MendraError('M012', 'This line starts before the closing """', at(p), 'Move it to the right, or move the closing """ to the left.');
+        scan(p + pad.length, e); p = next;
+      } line++; lineStart = z.index; p = z.index + z[0].length - 1;
+    } else p = scan(p0 + 1);
     parts.push(buf);
-    toks.push({ k: 'str', v: '', o: p0, parts, ...at(p0) });
+    toks.push({ k: 'str', v: '', o: p0, parts, ...start, ...(m && { last: line, z: p + 1 }) });
     return p + 1;
   }
 }
@@ -384,7 +396,7 @@ class Parser {
     for (;;) {
       const at = this.cur;
       if (this.eat('.')) { const n = this.cur; if (n.k !== 'id') this.err('I expected a field or function name after the dot'); this.p++; e = this.node('field', n, { a: e, name: n.v }); }
-      else if (this.is('(')) e = this.node('call', at, { f: e, args: this.args((e.k === 'name' && e.name === 'from_json') || (e.k === 'field' && ['all', 'one'].includes(e.name))) });
+      else if (this.is('(')) e = this.node('call', at, { f: e, args: this.args((e.k === 'name' && ['from_json', 'read_jwt'].includes(e.name)) || (e.k === 'field' && ['all', 'one', 'find'].includes(e.name))) });
       else if (this.eat('[')) { const i = this.expr(); this.need(']'); e = this.node('index', at, { a: e, i }); }
       else if (this.eat('with')) e = this.node('with', at, { a: e, args: this.args() });
       else return e;
@@ -394,6 +406,7 @@ class Parser {
     const c = this.cur; this.p++;
     if (c.k === 'int' || c.k === 'float' || c.k === 'date' || c.k === 'money') return this.node('lit', c, { t: c.k, v: c.v });
     if (c.k === 'id' && (c.v === 'sql' || c.v === 'html') && this.cur.k === 'str') { const x = this.primary(); return { ...x, k: 'tagged', tag: c.v, line: c.line, col: c.col }; }
+    if (c.k === 'id' && c.v === 'json' && (this.is('{') || (this.is('[') && this.cur.o > c.o + 4))) return this.node('jsonlit', c, { a: this.primary() }); // json {"a": 1, "b": "x"}
     if (c.k === 'str') return this.node('str', c, {
       parts: c.parts.map(p => {
         if (typeof p === 'string') return p;

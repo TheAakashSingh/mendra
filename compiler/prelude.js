@@ -6,12 +6,26 @@ type Request
   query: Map<Text, Text>
   body: Text
   headers: Map<Text, Text>?
+  params: Map<Text, Text>?
+  bytes: Bytes?
 
 type Response
   status: Int
   body: Text
   kind: Text
   headers: Map<Text, Text>?
+  bytes: Bytes?
+  socket: fn(Socket)?
+
+type Upload
+  field: Text
+  name: Text
+  kind: Text
+  content: Bytes
+
+type Form
+  fields: Map<Text, Text>
+  files: List<Upload>
 
 type Instruction
   id: Int
@@ -30,6 +44,50 @@ type Pair<A, B>
   first: A
   second: B
 
+pure extern fun Request_param(self: Request, name: Text) -> Text
+pure extern fun Request_header(self: Request, name: Text) -> Text?
+pure extern fun Request_token(self: Request) -> Text?
+pure extern fun to_bytes(value: Text) -> Bytes
+pure extern fun bytes_from_base64(value: Text) -> Bytes?
+pure extern fun Bytes_length(self: Bytes) -> Int
+pure extern fun Bytes_slice(self: Bytes, begin: Int, end: Int) -> Bytes
+pure extern fun Bytes_text(self: Bytes) -> Text?
+pure extern fun Bytes_base64(self: Bytes) -> Text
+pure extern fun Bytes_sha256(self: Bytes) -> Text
+extern fun read_bytes(path: Text) -> Bytes!
+extern fun write_bytes(path: Text, content: Bytes) -> Nothing!
+pure extern fun bytes_response(content: Bytes, kind: Text = "application/octet-stream", status: Int = 200) -> Response
+pure extern fun parse_upload(request: Request) -> Form!
+extern fun serve_file(request: Request, folder: Text, path: Text) -> Response
+extern fun open_socket(request: Request, work: fn(Socket), origins: List<Text> = []) -> Response
+extern fun Socket_send(self: Socket, message: Text) -> Bool
+extern fun Socket_send_bytes(self: Socket, message: Bytes) -> Bool
+extern fun Socket_receive(self: Socket) -> Text?
+extern fun Socket_receive_bytes(self: Socket) -> Bytes?
+extern fun Socket_close(self: Socket)
+extern fun make_jwt<T>(claims: T, key: Text, minutes: Int = 60) -> Text
+extern fun read_jwt<T>(kind: T, token: Text, key: Text) -> T!
+extern fun connect_redis(url: Text) -> Redis!
+extern fun Redis_get(self: Redis, key: Text) -> Text?!
+extern fun Redis_set(self: Redis, key: Text, value: Text, seconds: Int = 0) -> Nothing!
+extern fun Redis_delete(self: Redis, key: Text) -> Bool!
+extern fun Redis_add(self: Redis, key: Text, by: Int = 1) -> Int!
+extern fun Redis_expire(self: Redis, key: Text, seconds: Int) -> Bool!
+extern fun Redis_push(self: Redis, list: Text, value: Text) -> Int!
+extern fun Redis_pop(self: Redis, list: Text, seconds: Int = 0) -> Text?!
+extern fun Redis_publish(self: Redis, channel: Text, message: Text) -> Int!
+extern fun Redis_subscribe(self: Redis, channel: Text, work: fn(Text)) -> Nothing!
+extern fun Redis_command(self: Redis, words: List<Text>) -> Json!
+extern fun Redis_close(self: Redis)
+extern fun connect_mongo(url: Text) -> Mongo!
+extern fun Mongo_insert<T>(self: Mongo, collection: Text, value: T) -> Text!
+extern fun Mongo_update(self: Mongo, collection: Text, filter: Json, change: Json) -> Int!
+extern fun Mongo_delete(self: Mongo, collection: Text, filter: Json) -> Int!
+extern fun Mongo_count(self: Mongo, collection: Text, filter: Json = json {}) -> Int!
+extern fun Mongo_command(self: Mongo, command: Json) -> Json!
+extern fun Mongo_close(self: Mongo)
+pure extern fun parallel<T, U>(items: List<T>, work: fn(T) -> U) -> List<U>
+extern fun cores() -> Int
 pure extern fun from_json<T>(kind: T, source: Text) -> T!
 extern fun connect(url: Text) -> Database!
 extern fun Database_run(self: Database, query: Sql) -> Int!
@@ -94,8 +152,8 @@ extern fun ask(question: Text) -> Text
 extern fun read_file(path: Text) -> Text!
 extern fun write_file(path: Text, content: Text) -> Nothing!
 extern fun file_exists(path: Text) -> Bool
-extern fun serve(port: Int, handler: fn(Request) -> Response)
-extern fun fetch(url: Text, method: Text = "GET", body: Text = "", headers: Map<Text, Text> = {}, timeout: Int = 30000) -> Response!
+extern fun serve(port: Int, handler: fn(Request) -> Response, domain: Text = "", email: Text = "", certificate: Text = "", key: Text = "", workers: Int = 1, limit: Int = 10000000)
+extern fun fetch(url: Text, method: Text = "GET", body: Text = "", headers: Map<Text, Text> = {}, timeout: Int = 30000, bytes: Bytes? = nothing) -> Response!
 extern fun sleep(milliseconds: Int)
 extern fun wait_all<T>(tasks: List<Task<T>>) -> List<T>
 extern fun env(name: Text) -> Text?

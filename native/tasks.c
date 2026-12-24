@@ -96,3 +96,5 @@ void *co_self(void) { return cur; } void co_block(void) { leave(); } void co_wak
 typedef struct { void (*f)(void *); void *a; int fd; } Job; static void *job(void *p) { Job *j = p; j->f(j->a); if (write(j->fd, "x", 1)) {} return NULL; }
 void co_work(void (*f)(void *), void *a) { int p[2]; Job j = { f, a, 0 }; pthread_t t; if (pipe(p)) { f(a); return; } j.fd = p[1]; if (pthread_create(&t, NULL, job, &j)) f(a); else { co_poll(p[0], POLLIN, -1); pthread_join(t, NULL); } close(p[0]); close(p[1]); }
 double rt_now(void) { return now(); }
+// After a fork, a worker keeps only the task that asked for it; the others go on in the first worker.
+void co_alone(void) { nparked = 0; qh = qt = NULL; for (Co *c = all, *n; c; c = n) { n = c->all; if (c != cur && c != mainco) { if (c->prev) c->prev->all = c->all; else all = c->all; if (c->all) c->all->prev = c->prev; } } }

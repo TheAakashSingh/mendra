@@ -24,7 +24,7 @@ Values in `html "..."` are made safe by themselves. A value cannot go into a scr
 
 `html_response(page)`, `json_response(value)`, `redirect("/")`, `parse_form(request.body)`, `cookie(request, "name")`
 
-See `examples/refund_desk.mdr` for a whole app with sign-in, sessions, forms and a database.
+Routes, uploads, live connections and HTTPS are in [web.md](web.md). See `examples/refund_desk.mdr` for a whole app with sign-in, sessions, forms and a database.
 
 ## Secrets
 | Call | Use it for |
@@ -34,6 +34,7 @@ See `examples/refund_desk.mdr` for a whole app with sign-in, sessions, forms and
 | `same_secret(a, b)` | Comparing secrets without giving hints through timing |
 | `hmac_sha256(key, text)`, `sha256(text)` | Signatures and fingerprints. Not for passwords |
 | `uuid()` | An id that nobody else has |
+| `make_jwt`, `read_jwt` | Signed tokens for signing in. See [web.md](web.md) |
 
 ## Text and data
 `"a1b22".find_all("[0-9]+")`, `.matches(pattern)`, `.capture(pattern)`, `.replace_pattern(pattern, by)`, `.index_of(part)`. A pattern that takes more than two seconds stops with an error. Write `\{` and `\}` for braces in a pattern.
@@ -45,6 +46,9 @@ See `examples/refund_desk.mdr` for a whole app with sign-in, sessions, forms and
 
 ## Lists and maps
 `take drop count chunk flatten zip` for lists and `pairs` for maps, besides those in [language.md](language.md).
+
+## Bytes
+`to_bytes(text)`, `bytes_from_base64(text)`, `read_bytes(path)`, `write_bytes(path, bytes)`, and on a value: `length() slice(a, b) text() base64() sha256()`. `text()` gives `nothing` if it is not proper text. `fetch(...)` puts them in `reply.bytes`, and `fetch(url, method: "PUT", bytes: picture)` sends them.
 
 ## Files and other programs
 `read_file write_file append_file delete_file make_folder list_files is_folder file_exists`

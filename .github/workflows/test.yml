@@ -15,13 +15,29 @@ jobs:
         env: { POSTGRES_PASSWORD: test }
         ports: ['5432:5432']
         options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+      mysql:
+        image: mysql:8.0
+        env: { MYSQL_ROOT_PASSWORD: test, MYSQL_DATABASE: shop }
+        ports: ['3306:3306']
+        options: --health-cmd "mysqladmin ping -ptest" --health-interval 5s --health-retries 20
+      mongo:
+        image: mongo:8
+        env: { MONGO_INITDB_ROOT_USERNAME: boss, MONGO_INITDB_ROOT_PASSWORD: test }
+        ports: ['27017:27017']
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: sh build.sh
       - run: node --test test/*.test.js
-        env: { MENDRA_TEST_POSTGRES: 'postgres://postgres:test@localhost:5432/postgres' }
+        env:
+          MENDRA_TEST_POSTGRES: postgres://postgres:test@localhost:5432/postgres
+          MENDRA_TEST_MYSQL: mysql://root:test@127.0.0.1:3306/shop
+          MENDRA_TEST_MONGO: mongodb://boss:test@localhost:27017/shop?authSource=admin
+          MENDRA_TEST_REDIS: redis://localhost:6379
       - run: node test/differential.mjs 1000 ${{ github.run_number }}
   mac: # not supported yet: this job shows what is still missing
     runs-on: macos-15

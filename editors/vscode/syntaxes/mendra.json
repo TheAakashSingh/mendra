@@ -1,6 +1,7 @@
 { "scopeName": "source.mendra", "patterns": [ { "include": "#all" } ], "repository": { "all": { "patterns": [
   { "name": "comment.line.mendra", "match": "#.*$" },
-  { "name": "keyword.other.mendra", "match": "\\b(sql|html)(?= \")" },
+  { "name": "keyword.other.mendra", "match": "\\b(sql|html|json)(?= *[\"{\\[])" },
+  { "name": "string.quoted.triple.mendra", "begin": "\"\"\"\\s*$", "end": "^\\s*\"\"\"", "patterns": [ { "name": "constant.character.escape.mendra", "match": "\\\\." }, { "name": "meta.embedded.mendra", "begin": "\\{", "end": "\\}", "patterns": [ { "include": "#all" } ] } ] },
   { "name": "string.quoted.double.mendra", "begin": "\"", "end": "\"|$", "patterns": [ { "name": "constant.character.escape.mendra", "match": "\\\\." }, { "name": "meta.embedded.mendra", "begin": "\\{", "end": "\\}", "patterns": [ { "include": "#all" } ] } ] },
   { "name": "constant.numeric.date.mendra", "match": "\\b\\d{4}-\\d{2}-\\d{2}\\b" },
   { "name": "constant.numeric.mendra", "match": "\\b\\d[\\d_]*(\\.\\d+)?( +[A-Z]{3}\\b)?" },

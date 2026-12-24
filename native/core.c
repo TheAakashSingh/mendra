@@ -201,7 +201,7 @@ V s_Money_currency(V a) { return str_c(M(a)->cur); }
 // ---- numbers ----
 V rt_div(V a, V b, int p) { if (D(b) == 0) rt_crash("Cannot divide by zero", p); return N(D(a) / D(b)); }
 static int whole(double d) { return fabs(d) <= 9007199254740991.0 && d == (double)(int64_t)d; }
-V rt_mod(V a, V b, int p) { double x = D(a), y = D(b); if (y == 0) rt_crash("Cannot divide by zero", p); if (whole(x) && whole(y)) { int64_t i = x, j = y, m = i % j; if (m && (m < 0) != (j < 0)) m += j; return N((double)m); } double m = fmod(x, y); if (m != 0 && (m < 0) != (y < 0)) m += y; return N(m + 0.0); }
+V rt_mod(V a, V b, int p) { double x = D(a), y = D(b); if (y == 0) rt_crash("Cannot divide by zero", p); if (x >= 0 && x <= 2147483647 && y > 0 && y <= 2147483647) { uint32_t i = x, j = y; if (i == x && j == y) return N(i % j); } if (whole(x) && whole(y)) { int64_t i = x, j = y, m = i % j; if (m && (m < 0) != (j < 0)) m += j; return N((double)m); } double m = fmod(x, y); if (m != 0 && (m < 0) != (y < 0)) m += y; return N(m + 0.0); }
 V rt_idiv(V a, V b, int p) { double x = D(a), y = D(b); if (y == 0) rt_crash("Cannot divide by zero", p); if (whole(x) && whole(y)) { int64_t i = x, j = y, q = i / j; if (i % j && (i < 0) != (j < 0)) q--; return N((double)q); } return N(rt_int(floor(x / y), p)); }
 V s_abs(V a) { return IS(a, K_MONEY) ? (M(a)->m < 0 ? rt_negM(a) : a) : N(fabs(D(a))); } V s_min(V a, V b) { return rt_cmp(b, a, -1) < 0 ? b : a; } V s_max(V a, V b) { return rt_cmp(b, a, -1) > 0 ? b : a; }
 V s_sqrt(V a) { return N(sqrt(D(a))); } V s_pow(V a, V b) { return N(pow(D(a), D(b))); } V s_sin(V a) { return N(sin(D(a))); } V s_cos(V a) { return N(cos(D(a))); } V s_log(V a) { return N(log(D(a))); }
@@ -286,7 +286,7 @@ int rt_eq(V a, V b) {
   if (isnum(a) || isnum(b)) return isnum(a) && isnum(b) && D(a) == D(b); if (a == b) return 1; if (a < PTAG || b < PTAG) return 0; Hdr *x = P(a), *y = P(b); if (x->kind != y->kind) return 0;
   switch (x->kind) {
     case K_STR: return STR(a)->len == STR(b)->len && !memcmp(STR(a)->s, STR(b)->s, STR(a)->len); case K_DAY: return dayn(a) == dayn(b); case K_MONEY: return M(a)->m == M(b)->m && !strcmp(M(a)->cur, M(b)->cur); case K_FACT: return rt_eq(((Fact *)x)->t, ((Fact *)y)->t) && rt_eq(((Fact *)x)->id, ((Fact *)y)->id);
-    case K_LIST: if (x->n != y->n) return 0; EACH(i, a) if (!rt_eq(LA(a)[i], LA(b)[i])) return 0; return 1; case K_REC: if (((Rec *)x)->t != ((Rec *)y)->t) return 0; for (unsigned i = 0; i < x->n; i++) if (!rt_eq(((Rec *)x)->v[i], ((Rec *)y)->v[i])) return 0; return 1; case K_JSON: case K_HTML: case K_SQL: return rt_eq(((JsonV *)x)->v, ((JsonV *)y)->v);
+    case K_LIST: if (x->n != y->n) return 0; EACH(i, a) if (!rt_eq(LA(a)[i], LA(b)[i])) return 0; return 1; case K_REC: if (((Rec *)x)->t != ((Rec *)y)->t) return 0; for (unsigned i = 0; i < x->n; i++) if (!rt_eq(((Rec *)x)->v[i], ((Rec *)y)->v[i])) return 0; return 1; case K_JSON: case K_HTML: case K_SQL: return rt_eq(((JsonV *)x)->v, ((JsonV *)y)->v); case K_BYTES: return x->n == y->n && !memcmp(((Bytes *)x)->b, ((Bytes *)y)->b, x->n);
     case K_DICT: { V k = s_Map_keys(a), v = s_Map_values(a); HM *m = dict_table(b); if (LN(k) != m->live) return 0; EACH(i, k) { V o = hm_get(m, LA(k)[i]); if (o == UNSET || !rt_eq(LA(v)[i], o)) return 0; } return 1; }
   } return 0;
 }
@@ -296,7 +296,7 @@ static void sh(Sb *b, V v, int in) {
   if (isnum(v)) { Str *s = STR(num_text(D(v))); sb(b, s->s, s->len); return; } if (v < PTAG) { SBS(b, v == TRUE_ ? "true" : v == FALSE_ ? "false" : "nothing"); return; } Hdr *h = P(v); char t[40];
   switch (h->kind) {
     case K_STR: if (in) jstr(b, v); else sb(b, STR(v)->s, STR(v)->len); break; case K_DAY: day_text(v, t); SBS(b, t); break; case K_MONEY: SBS(b, STR(money_pretty(v))->s); break; case K_FN: SBS(b, "<function>"); break; case K_TASK: SBS(b, "<task>"); break;
-    case K_FACT: { Fact *f = (Fact *)h; sb(b, STR(f->t)->s, STR(f->t)->len); sb(b, " ", 1); sb(b, STR(f->id)->s, STR(f->id)->len); break; } case K_JSON: jout(b, v); break; case K_HTML: sb(b, STR(((Wrap *)h)->v)->s, STR(((Wrap *)h)->v)->len); break; case K_SQL: { V l = ((Wrap *)h)->v; EACH(i, l) if (i % 2) SBS(b, "?"); else sb(b, STR(LA(l)[i])->s, STR(LA(l)[i])->len); break; } case K_DB: SBS(b, "<database>"); break;
+    case K_FACT: { Fact *f = (Fact *)h; sb(b, STR(f->t)->s, STR(f->t)->len); sb(b, " ", 1); sb(b, STR(f->id)->s, STR(f->id)->len); break; } case K_JSON: jout(b, v); break; case K_HTML: sb(b, STR(((Wrap *)h)->v)->s, STR(((Wrap *)h)->v)->len); break; case K_SQL: { V l = ((Wrap *)h)->v; EACH(i, l) if (i % 2) SBS(b, "?"); else sb(b, STR(LA(l)[i])->s, STR(LA(l)[i])->len); break; } case K_DB: case K_REDIS: case K_MONGO: SBS(b, "<database>"); break; case K_SOCKET: SBS(b, "<connection>"); break; case K_BYTES: sprintf(t, "<%u bytes>", h->n); SBS(b, t); break;
     case K_LIST: sb(b, "[", 1); EACH(i, v) { if (i) sb(b, ", ", 2); sh(b, LA(v)[i], 1); } sb(b, "]", 1); break; case K_REC: { Rec *r = (Rec *)h; SBS(b, r->t->name); if (!r->n) break; sb(b, "(", 1); for (unsigned i = 0; i < r->n; i++) { if (i) sb(b, ", ", 2); SBS(b, r->t->fields[i]); sb(b, ": ", 2); sh(b, r->v[i], 1); } sb(b, ")", 1); break; }
     case K_DICT: { V k = s_Map_keys(v), x = s_Map_values(v); sb(b, "{", 1); EACH(i, k) { if (i) sb(b, ", ", 2); sh(b, LA(k)[i], 1); sb(b, ": ", 2); sh(b, LA(x)[i], 1); } sb(b, "}", 1); break; }
   }
@@ -310,13 +310,14 @@ static void jout(Sb *b, V v) {
   switch (h->kind) {
     case K_LIST: sb(b, "[", 1); EACH(i, v) { if (i) sb(b, ",", 1); jout(b, LA(v)[i]); } sb(b, "]", 1); break; case K_DICT: { V k = s_Map_keys(v), x = s_Map_values(v); sb(b, "{", 1); EACH(i, k) { if (i) sb(b, ",", 1); jstr(b, show(LA(k)[i], 0)); sb(b, ":", 1); jout(b, LA(x)[i]); } sb(b, "}", 1); break; }
     case K_REC: { Rec *r = (Rec *)h; if (r->t->choice && !r->n) { jstr(b, str_c(r->t->name)); break; } sb(b, "{", 1); if (r->t->choice) { SBS(b, "\"kind\":"); jstr(b, str_c(r->t->name)); } for (unsigned i = 0; i < r->n; i++) { if (i || r->t->choice) sb(b, ",", 1); jstr(b, str_c(r->t->fields[i])); sb(b, ":", 1); jout(b, r->v[i]); } sb(b, "}", 1); break; }
-    case K_JSON: jout(b, ((JsonV *)h)->v); break; case K_FACT: jstr(b, ((Fact *)h)->id); break; case K_MONEY: jstr(b, money_plain(v)); break; default: jstr(b, show(v, 0));
+    case K_JSON: jout(b, ((JsonV *)h)->v); break; case K_BYTES: jstr(b, s_Bytes_base64(v)); break; case K_FACT: jstr(b, ((Fact *)h)->id); break; case K_MONEY: jstr(b, money_plain(v)); break; default: jstr(b, show(v, 0));
   }
 }
 V json_of(V v) { Sb b = { 0 }; jout(&b, v); return sb_done(&b); } V s_to_json(V v) { return json_of(v); }
 typedef struct { const char *p, *z, *err; int depth; } J;
 static void ws(J *j) { while (j->p < j->z && (*j->p == ' ' || *j->p == '\n' || *j->p == '\r' || *j->p == '\t')) j->p++; }
-static V jv(V v) { JsonV *o = gc_alloc(sizeof(JsonV), 0); o->h.kind = K_JSON; o->v = v; return MK(o); }
+#define jv jv_new
+V jv_new(V v) { JsonV *o = gc_alloc(sizeof(JsonV), 0); o->h.kind = K_JSON; o->v = v; return MK(o); }
 static int hex4(J *j, uint32_t *o) { if (j->z - j->p < 4) return 0; *o = 0; for (int i = 0; i < 4; i++) { char c = *j->p++; int d = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'f' ? (c | 32) - 'a' + 10 : -1; if (d < 0) return 0; *o = *o * 16 + d; } return 1; }
 static V jstring(J *j) {
   Sb b = { 0 }; j->p++; for (;;) { if (j->p >= j->z) goto bad; uint8_t c = *j->p; if (c == '"') { j->p++; return sb_done(&b); } if (c < 32) goto bad; if (c != '\\') { sb(&b, j->p++, 1); continue; } if (++j->p >= j->z) goto bad; c = *j->p++; const char *f = "\"\\/bfnrt", *t = "\"\\/\b\f\n\r\t", *q = c ? strchr(f, c) : NULL; if (q) { sb(&b, t + (q - f), 1); continue; } uint32_t u, w; if (c != 'u' || !hex4(j, &u)) goto bad;

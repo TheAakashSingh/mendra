@@ -55,7 +55,7 @@ On Windows, use it inside WSL. There is no Mac version yet.
 | `mendra history data.jsonl` | Verifies a ledger and shows what happened |
 | `mendra add github.com/name/package` | Uses a package. Also `remove`, `install`, `update`, `packages` |
 
-Learn the [language](docs/language.md), [repair](docs/repair.md), [databases](docs/database.md), the [library](docs/library.md) and [packages](docs/packages.md). For VS Code, copy `editors/vscode` to `~/.vscode/extensions/mendra`: it shows mistakes as you type, completes names and tidies the file.
+Learn the [language](docs/language.md), [repair](docs/repair.md), [web servers](docs/web.md), [databases](docs/database.md), the [library](docs/library.md) and [packages](docs/packages.md). For VS Code, copy `editors/vscode` to `~/.vscode/extensions/mendra`: it shows mistakes as you type, completes names and tidies the file.
 
 ## A database without a driver
 
@@ -68,7 +68,21 @@ db := try connect(env("DATABASE_URL") else "sqlite:app.db")
 found := try db.all(User, sql "select name, email from users where name = {name}")
 ```
 
-PostgreSQL and SQLite are built in. A value inside `sql "..."` never becomes part of the query, so SQL injection cannot happen by accident. `html "..."` does the same for web pages. `examples/refund_desk.mdr` is a whole web app in about 170 lines: sign-in, forms, database and repairable decisions.
+PostgreSQL, MySQL, SQLite, MongoDB and Redis are built in. A value inside `sql "..."` never becomes part of the query, so SQL injection cannot happen by accident. `html "..."` does the same for web pages. `examples/refund_desk.mdr` is a whole web app in about 150 lines: sign-in, forms, database and repairable decisions.
+
+## A whole backend in one file
+
+```
+app := router()
+  .get("/users/:id", r => json_response({"id": r.param("id")}))
+  .post("/photos", save_photo)
+  .socket("/chat", chat)
+  .files("/", "public")
+
+app.listen(443, domain: "example.com", workers: 0)
+```
+
+Routes, uploads, live connections, signed tokens, automatic HTTPS certificates and all processor cores, with nothing to install. `examples/chat` is a live chat with accounts and photos.
 
 ## Many things at once
 
@@ -83,15 +97,15 @@ loop job in jobs
 
 ## How it works
 
-The compiler checks the program and writes C. `mendra run` turns that into machine code in memory with a built-in copy of TinyCC. `mendra build` uses your C compiler with full optimisation. The engine in `native/` has its own garbage collector, tasks, HTTPS client, web server and PostgreSQL client, and SQLite is included. The compiler itself is written in JavaScript and runs inside the `mendra` file on a small built-in engine; Node is only needed to build or test Mendra itself.
+The compiler checks the program and writes C. `mendra run` turns that into machine code in memory with a built-in copy of TinyCC. `mendra build` uses your C compiler with full optimisation. The engine in `native/` has its own garbage collector, tasks, HTTPS client, web server and clients for PostgreSQL, MySQL, MongoDB and Redis. SQLite is included. The compiler itself is written in JavaScript and runs inside the `mendra` file on a small built-in engine; Node is only needed to build or test Mendra itself.
 
-`node --test test/*.test.js` runs every test program both natively and in the browser engine. `node test/differential.mjs 1000 1` compares the two on random programs. Set `MENDRA_TEST_POSTGRES` to an address to include PostgreSQL.
+`node --test test/*.test.js` runs every test program both natively and in the browser engine. `node test/differential.mjs 1000 1` compares the two on random programs. Set `MENDRA_TEST_POSTGRES`, `MENDRA_TEST_MYSQL`, `MENDRA_TEST_MONGO` or `MENDRA_TEST_REDIS` to an address to include those.
 
-## What 0.3 cannot do yet
+## What 0.4 cannot do yet
 
-- Tasks share one processor core. They are for waiting on many things, not for heavy calculation in parallel.
+- Workers and `parallel` use all cores but share no memory. Tasks made with `start` take turns on one core.
 - There is no public list of packages to search.
-- There is no type for raw bytes, so images and other binary files cannot be handled yet.
+- No HTTP/2, streaming answers or built-in limit on how often a visitor may ask.
 - No interfaces or traits: a function can work for any type, but cannot ask what that type can do.
 - Linux only. The ARM version was tested in an emulator, not on a real ARM computer.
 - Native functions called with `extern` are trusted, not checked, and can only take numbers, text and true/false.

@@ -3,7 +3,7 @@ import { compile, MendraError } from './compile.js';
 import { emitJs } from './emit-js.js';
 import { createRuntime } from './runtime.js';
 export { compile, emitJs, createRuntime, MendraError };
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 
 const make = js => (0, eval)(js);
 export function hashOf(built) { return createRuntime().sha256(Object.keys(built.sources).sort().map(k => built.sources[k]).join('\0')).slice(0, 16); }

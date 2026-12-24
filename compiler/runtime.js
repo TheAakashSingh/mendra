@@ -37,6 +37,7 @@ export function createRuntime(host = {}, files = []) {
   class Json { constructor(v) { this.v = v; } }
   class Html { constructor(s) { this.s = s; } }
   class Sql { constructor(l) { this.l = l; } }
+  class Bytes { constructor(b) { this.b = b; } }
   const hk = k => typeof k === 'object' ? show(k, true) : k;
 
   const day = s => new Day(Date.parse(s + 'T00:00:00Z') / 864e5);
@@ -74,7 +75,7 @@ export function createRuntime(host = {}, files = []) {
     if (v instanceof Day) return iso(v);
     if (v instanceof Money) return pretty(v);
     if (v instanceof Rec) return v.t.name + (v.v.length ? '(' + v.v.map((x, i) => v.t.fields[i] + ': ' + show(x, true)).join(', ') + ')' : '');
-    if (v instanceof Task) return '<task>'; if (v instanceof Html) return v.s; if (v instanceof Sql) return v.l.map((x, i) => i % 2 ? '?' : x).join('');
+    if (v instanceof Task) return '<task>'; if (v instanceof Html) return v.s; if (v instanceof Bytes) return `<${v.b.length} bytes>`; if (v instanceof Sql) return v.l.map((x, i) => i % 2 ? '?' : x).join('');
     if (v instanceof Fact) return v.$t + ' ' + v.id;
     if (v instanceof Json) return JSON.stringify(v.v);
     return String(v);
@@ -88,7 +89,7 @@ export function createRuntime(host = {}, files = []) {
     if (a instanceof Money) return a.c === b.c && a.m === b.m;
     if (a instanceof Rec) return a.t === b.t && a.v.every((x, i) => eq(x, b.v[i]));
     if (a instanceof Fact) return a.$t === b.$t && a.id === b.id;
-    if (a instanceof Json) return JSON.stringify(a.v) === JSON.stringify(b.v); if (a instanceof Html) return a.s === b.s; if (a instanceof Sql) return a.l.length === b.l.length && a.l.every((x, i) => eq(x, b.l[i]));
+    if (a instanceof Json) return JSON.stringify(a.v) === JSON.stringify(b.v); if (a instanceof Html) return a.s === b.s; if (a instanceof Bytes) return a.b.length === b.b.length && a.b.every((x, i) => x === b.b[i]); if (a instanceof Sql) return a.l.length === b.l.length && a.l.every((x, i) => eq(x, b.l[i]));
     return false;
   }
   const cmp = (a, b, p) => {
@@ -276,7 +277,7 @@ export function createRuntime(host = {}, files = []) {
 
   const fill = (s, n, c) => { const k = n - [...s].length, f = [...c]; return k > 0 && f.length ? Array.from({ length: k }, (_, i) => f[i % f.length]).join('') : ''; };
   let T = []; const wait = t => { if (t.error) throw t.error; return t.value; };
-  const toJson = v => { // maps keep the order they were made in
+  const toJson = v => { if (v instanceof Bytes) return JSON.stringify(b64(v.b)); // maps keep the order they were made in
     if (v instanceof List) return '[' + v.arr().map(toJson).join(',') + ']'; if (v instanceof Json) return JSON.stringify(v.v);
     if (v instanceof Dict) return '{' + [...v.table().values()].map(([k, x]) => JSON.stringify(show(k)) + ':' + toJson(x)).join(',') + '}';
     if (v instanceof Rec && (v.v.length || !v.t.choice)) return '{' + [...v.t.choice ? ['"kind":' + JSON.stringify(v.t.name)] : [], ...v.v.map((x, i) => JSON.stringify(v.t.fields[i]) + ':' + toJson(x))].join(',') + '}';
@@ -286,7 +287,7 @@ export function createRuntime(host = {}, files = []) {
     const bad = want => { throw new Fail(`${w || 'This JSON'} should be ${want}, but ${j === undefined ? 'it is missing' : j === null ? 'it is null' : typeof j === 'number' ? 'it is a number' : typeof j === 'string' ? 'it is a text' : Array.isArray(j) ? 'it is a list' : typeof j === 'object' ? 'it is an object' : 'it is true or false'}`); }, obj = j !== null && typeof j === 'object' && !Array.isArray(j);
     const fields = t => new Rec(t, t.fields.map((n, k) => { const x = Object.hasOwn(j, n) ? j[n] : undefined, s = t.specs[k], at = w ? w + '.' + n : n; if (x === undefined) { if (s[0] === '?') return null; throw new Fail(`${at} should be there, but it is missing`); } return readAs(s, 0, x, at); }));
     switch (sp[i]) {
-      case '?': return j === null ? null : readAs(sp, i + 1, j, w); case 'j': return new Json(j); case 'i': return Number.isSafeInteger(j) ? j : bad('a whole number'); case 'f': return typeof j === 'number' ? j : bad('a number'); case 't': return typeof j === 'string' ? j : bad('a text'); case 'b': return typeof j === 'boolean' ? j : bad('true or false');
+      case '?': return j === null ? null : readAs(sp, i + 1, j, w); case 'j': return new Json(j); case 'i': return Number.isSafeInteger(j) ? j : bad('a whole number'); case 'f': return typeof j === 'number' ? j : bad('a number'); case 't': return typeof j === 'string' ? j : bad('a text'); case 'b': return typeof j === 'boolean' ? j : bad('true or false'); case 'y': { const b = typeof j === 'string' ? unb64(j) : null; return b ? new Bytes(b) : bad('base64 text'); }
       case 'd': { if (typeof j !== 'string') bad('a date like 2026-12-24'); const d = std.date(j); if (!d) throw new Fail(`${w} should be a date like 2026-12-24, but it is ${show(j, true)}`); return d; }
       case 'm': { const m = typeof j === 'string' && /^-?\d{1,15}(\.(\d+))? ([A-Z]{3})$/.exec(j); if (!m || (m[2] ?? '').slice(places(m[3])).replace(/0+$/, '')) throw new Fail(`${w} should be money like "12.50 USD", but it is ${typeof j === 'object' ? show(new Json(j)) : show(j, true)}`); return money(j); }
       case '[': return Array.isArray(j) ? new List(j.map((x, k) => readAs(sp, i + 1, x, `${w}[${k}]`))) : bad('a list'); case '{': return obj ? new Dict(new Map(Object.entries(j).map(([k, x]) => [k, [k, readAs(sp, i + 1, x, w ? w + '.' + k : k)]]))) : bad('an object');
@@ -296,6 +297,8 @@ export function createRuntime(host = {}, files = []) {
   };
   const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]), named = (n, ...v) => new Rec(T.find(t => t.name === n && t.std), v);
   const html = l => { let o = ''; l.forEach((x, i) => { if (i % 2 === 0) { o += x; return; } if (x === null) return; if (x instanceof Html) { o += x.s; return; } if (x instanceof List && x.arr().every(y => y instanceof Html)) { o += x.arr().map(y => y.s).join(''); return; } x = show(x); if (/(?<![a-z])(href|src|action|formaction|poster|data|ping)[ \t\r\n]*=[ \t\r\n]*["']$/i.test(o) && !/^([^:/?#\0- ]*([/?#]|$)|(https?|mailto|tel):)/i.test(x)) { o += '#blocked'; return; } o += esc(x); }); return new Html(o); };
+  const b64 = b => { let o = ''; for (let i = 0; i < b.length; i += 9000) o += String.fromCharCode(...b.slice(i, i + 9000)); return btoa(o); }, unb64 = s => /[^A-Za-z0-9+/_=-]/.test(s) || s.replace(/=+$/, '').length % 4 === 1 || /=[^=]/.test(s) ? null : Uint8Array.from(atob(s.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)), url64 = b => b64(b).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const response = (st, body, kind, hs = null, b = null) => named('Response', st, body, kind, hs, b, null), header = (r, n) => r.v[4]?.table().get(n.toLowerCase())?.[1] ?? null, jwtKey = k => { if (utf8(k).length < 32) crash('A key for tokens needs 32 characters or more. Make one with random_token()'); return k; };
   const utf8 = s => new TextEncoder().encode(s), unutf8 = b => new TextDecoder().decode(new Uint8Array(b)), hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(''), unhex = s => s.match(/../g).map(x => parseInt(x, 16)), bytes = n => crypto.getRandomValues(new Uint8Array(n));
   const percent = (s, plus) => { const b = [], u = utf8(s); for (let i = 0; i < u.length; i++) { const h = String.fromCharCode(u[i + 1] ?? 0, u[i + 2] ?? 0); if (u[i] === 37 && /^[0-9a-f]{2}$/i.test(h)) { b.push(parseInt(h, 16)); i += 2; } else b.push(plus && u[i] === 43 ? 32 : u[i]); } return unutf8(b); };
   const hmac = (k, m) => { let key = [...utf8(k)]; const bin = l => String.fromCharCode(...l); const sh = l => unhex(sha256.raw(l)); if (key.length > 64) key = sh(key); while (key.length < 64) key.push(0); void bin; return hex(sh([...key.map(x => x ^ 0x5c), ...sh([...key.map(x => x ^ 0x36), ...utf8(m)])])); };
@@ -303,8 +306,14 @@ export function createRuntime(host = {}, files = []) {
   const lists = l => l.arr();
   const std = {
     from_json: (sp, s) => { let j; try { j = JSON.parse(s); } catch { throw new Fail('This text is not valid JSON'); } return readAs(sp, 0, j, ''); },
+    json_value: v => new Json(JSON.parse(toJson(v))), Request_param: (r, n) => r.v[5]?.table().get(n)?.[1] ?? crash(`This address has no part called :${n}`), Request_header: header, Request_token: r => /^bearer +(\S+)$/i.exec(header(r, 'authorization') ?? '')?.[1] ?? null,
+    to_bytes: s => new Bytes(utf8(s)), bytes_from_base64: s => { const b = unb64(s); return b && new Bytes(b); }, Bytes_length: b => b.b.length, Bytes_slice: (b, i, j) => new Bytes(b.b.slice(Math.max(0, i < 0 ? b.b.length + i : i), Math.max(0, j < 0 ? b.b.length + j : j))), Bytes_text: b => { try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(b.b); } catch { return null; } }, Bytes_base64: b => b64(b.b), Bytes_sha256: b => sha256.raw(b.b),
+    read_bytes: off('Files are'), write_bytes: off('Files are'), bytes_response: (b, kind, st) => response(st, '', kind, null, b), parse_upload: off('Uploads are'), serve_file: () => crash('Files are not available in the playground'), open_socket: () => crash('Live connections are not available in the playground'), Socket_send: () => false, Socket_send_bytes: () => false, Socket_receive: () => null, Socket_receive_bytes: () => null, Socket_close: () => {},
+    make_jwt: (v, key, min) => { const o = JSON.parse(toJson(v)); if (o === null || typeof o !== 'object' || Array.isArray(o)) crash('The contents of a token must have fields'); if (min < 1) crash('A token must last 1 minute or more'); const t = Math.floor(Date.now() / 1000); o.iat = t; o.exp = t + min * 60; const h = url64(utf8('{"alg":"HS256","typ":"JWT"}')) + '.' + url64(utf8(JSON.stringify(o))); return h + '.' + url64(new Uint8Array(unhex(hmac(jwtKey(key), h)))); },
+    read_jwt: (sp, s, key) => { const no = m => { throw new Fail(m); }, p = s.split('.'), sg = p.length === 3 ? unb64(p[2]) : null; let h, c; jwtKey(key); try { h = JSON.parse(unutf8(unb64(p[0]))); c = JSON.parse(unutf8(unb64(p[1]))); } catch { no('This is not a valid token'); } if (!sg || !c || typeof c !== 'object') no('This is not a valid token'); if (h?.alg !== 'HS256') no('This token was signed in another way'); if (hex(sg) !== hmac(key, p[0] + '.' + p[1])) no('This token was not signed with our key'); const t = Date.now() / 1000; if (typeof c.exp !== 'number') no('This token never ends, so it is refused'); if (t >= c.exp) no('This token is too old'); if (c.nbf !== undefined && !(t >= c.nbf)) no('This token is not valid yet'); return readAs(sp, 0, c, ''); },
+    connect_redis: off('Databases are'), connect_mongo: off('Databases are'), parallel: (l, f) => new List(l.arr().map(x => f(x))), cores: () => 1,
     connect: off('Databases are'), Database_run: off('Databases are'), Database_all: off('Databases are'), Database_one: off('Databases are'), Database_script: off('Databases are'), Database_transaction: off('Databases are'), Database_close: () => {}, unsafe_sql: s => new Sql([s]), unsafe_html: s => new Html(s), join_html: l => new Html(l.arr().map(x => x.s).join('')),
-    html_response: (h, st) => named('Response', st, (/^<!doctype/i.test(h.s) ? '' : '<!doctype html>\n') + h.s, 'text/html', null), json_response: (v, st) => named('Response', st, toJson(v), 'application/json', null), redirect: a => named('Response', 303, '', '', new Dict(new Map([['location', ['location', a]]]))),
+    html_response: (h, st) => response(st, (/^<!doctype/i.test(h.s) ? '' : '<!doctype html>\n') + h.s, 'text/html'), json_response: (v, st) => response(st, toJson(v), 'application/json'), redirect: a => response(303, '', '', new Dict(new Map([['location', ['location', a]]]))),
     parse_form: s => new Dict(new Map(s.split('&').filter(Boolean).map(x => { const i = x.indexOf('='), k = percent(i < 0 ? x : x.slice(0, i), true); return [k, [k, i < 0 ? '' : percent(x.slice(i + 1), true)]]; }))), cookie: (r, n) => { const h = r.v[4]?.table().get('cookie')?.[1]; if (h == null) return null; for (const x of h.split(';')) { const y = x.trim(); if (y.startsWith(n + '=')) return y.slice(n.length + 1); } return null; },
     hash_password: () => crash('Passwords can only be protected by a program on your computer'), check_password: () => crash('Passwords can only be checked by a program on your computer'), sha256, hmac_sha256: hmac, same_secret: (a, b) => a === b, random_token: n => n >= 1 && n <= 1024 ? hex(bytes(n)) : crash('random_token needs 1 to 1024 bytes'), uuid: () => crypto.randomUUID(),
     to_base64: s => btoa(String.fromCharCode(...utf8(s))), from_base64: s => { if (/[^A-Za-z0-9+/_=-]/.test(s)) return null; try { const b = Uint8Array.from(atob(s.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)); return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(b); } catch { return null; } }, url_encode: s => encodeURIComponent(s).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()), url_decode: s => percent(s, false),
@@ -362,7 +371,7 @@ export function createRuntime(host = {}, files = []) {
     divM: (a, x, p) => { const [n, d] = ratio(x); if (n === 0n) crash('Cannot divide by zero', p); return new Money(a.c, big(div(a.m * d, n), p)); }, ratioM: (a, b, p) => { same(a, b, p); if (b.m === 0n) crash('Cannot divide by zero', p); return Number(a.m) / Number(b.m); }, negM: a => new Money(a.c, -a.m),
     addD: (d, n) => checkDay(new Day(d.n + n)), subD: (a, b) => a.n - b.n, div: (a, b, p) => b === 0 ? crash('Cannot divide by zero', p) : a / b, idiv: (a, b, p) => Number.isInteger(a) && Number.isInteger(b) ? Number((BigInt(a) - BigInt(mod(a, b, p))) / BigInt(b)) : (b === 0 && crash('Cannot divide by zero', p), int(Math.floor(a / b), p)), mod, 
     concat: (a, b) => a.concat(b), at: (l, i, p) => i >= 0 && i < l.n ? l.a[i] : crash(`There is no item ${i} in a list of ${l.n} (counting starts at 0)`, p),
-    rescue: (f, g) => { try { return f(); } catch (e) { if (e instanceof Fail) return g(e.message); throw e; } }, fail: m => { throw new Fail(m); }, some: (v, p) => v === null ? crash('This value is nothing now', p) : v,
+    rescue: (f, g) => { try { return f(); } catch (e) { if (e instanceof Fail) return g(e.message); throw e; } }, json_obj: l => { const o = {}; for (let i = 0; i + 1 < l.length; i += 2) Object.defineProperty(o, l[i], { value: l[i + 1].v, enumerable: true, writable: true, configurable: true }); return new Json(o); }, json_arr: l => new Json(l.slice(1).map(x => x.v)), fail: m => { throw new Fail(m); }, some: (v, p) => v === null ? crash('This value is nothing now', p) : v,
     expect: (ok, src, p, a, b) => { if (!ok) crash(`Expected ${src}` + (a !== undefined ? `, but the left side is ${show(a, true)}${b !== undefined ? ` and the right side is ${show(b, true)}` : ''}` : ''), p); },
     factType: (n, f) => { factDecl[n] = f; }, decision: d => { decDecl[d.name] = d; }, fact: makeFact, get: getField, findFact: (t, id) => facts.has(t + '/' + id) ? new Fact(t, id) : null,
     allFacts: t => new List([...facts.keys()].filter(k => k.startsWith(t + '/')).map(k => new Fact(t, k.slice(t.length + 1)))), decide, correct, reason: (n, h) => { decide(n, h); return standing.get(n + '/' + h.id).reason; },

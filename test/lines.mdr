@@ -1,0 +1,26 @@
+name := 3
+t := """
+  one
+    two {name} "quoted" \{x\}
+
+  four
+  """
+say t.replace("\n", "|")
+q := sql """
+  select a from t where b = {name}
+  """
+h := html """
+  <p>
+  {"<"}</p>
+  """
+say "[{q}, {h}]".replace("\n", "|")
+
+fun many(a: Text, b: Int) -> Int
+  give a.lines().length() + b
+say many("""
+  a
+  b
+  """, 1)  # after
+say """
+x
+"""

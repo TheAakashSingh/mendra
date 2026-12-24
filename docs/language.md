@@ -27,9 +27,23 @@ A typing mistake cannot make a new name by accident, because `=` only works on a
 | `Task<T>` | a function that is still running |
 | `Json` | from `parse_json` |
 | `Sql`, `Html` | `sql "... {x}"`, `html "... {x}"`. Values inside are kept safe |
-| `Database` | from `connect` |
+| `Database`, `Redis`, `Mongo` | from `connect`, `connect_redis`, `connect_mongo` |
+| `Bytes` | pictures and other raw data, from `read_bytes`, uploads and `fetch` |
+| `Socket` | a live connection with a visitor |
 
 Lists and maps never change in place. `xs.add(4)` gives a new list, so write `xs = xs.add(4)`. It is fast.
+
+## Long texts and mixed data
+```
+letter := """
+  Dear Asha,
+  your total is {20 USD}.
+  """                                   # the last line shows how far the text is indented
+
+order := json {"id": 7, "tags": ["new", 1], "note": nothing}   # values of different types side by side
+say order.get("id")
+```
+`sql """` and `html """` work the same way. A `json` value is written with `text(order)`, and `json_response(order)` sends it.
 
 ## Functions
 ```
@@ -113,6 +127,10 @@ fun slow(x: Int) -> Int
 say wait_all([1, 2, 3].map(x => start slow(x)))   # one second, not three
 ```
 `start` works with any function you call. If the function can fail, so can `wait`. Tasks take turns: another one runs only while this one waits, so ordinary code is never interrupted halfway. The program ends when all its tasks have.
+```
+totals := parallel(big_list, x => hard_sum(x))    # calculation on all processor cores
+```
+`parallel` is for heavy calculation. Each core works on a copy, so the function may only calculate: it cannot change a name outside, use a database or read the clock, and the checker makes sure of that. Small jobs are faster without it.
 
 ## The web
 ```
@@ -127,7 +145,7 @@ fun handle(request: Request) -> Response
 
 serve(8080, handle)
 ```
-Every visitor gets a task. `request` has `method`, `path`, `query`, `body` and `headers`. `serve` never returns. For the public internet, put it behind a server such as Caddy or nginx, which adds HTTPS.
+Every visitor gets a task. `serve` never returns. For anything bigger, use a router: see [web.md](web.md), which also covers HTTPS, uploads, live connections and several processor cores.
 
 ## Files, tests and native code
 ```
@@ -152,4 +170,4 @@ pure extern fun hypot(a: Float, b: Float) -> Float = "hypot"
 
 **Date:** `year month day weekday` · **Money:** `currency` · **Json:** `get text int float bool list`
 
-The rest is in [library.md](library.md) and [database.md](database.md).
+The rest is in [library.md](library.md), [web.md](web.md) and [database.md](database.md).

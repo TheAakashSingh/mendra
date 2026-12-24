@@ -1,6 +1,6 @@
 # Databases
 
-PostgreSQL and SQLite are built in. There is nothing to install or add.
+PostgreSQL, MySQL, MariaDB and SQLite share one way of working. Redis and MongoDB have their own, further down. All are built in: there is nothing to install or add.
 
 ```
 type Product
@@ -28,6 +28,9 @@ how_many := try db.one(Int, sql "select count(*) from product")
 | `sqlite:shop.db` | A file |
 | `sqlite::memory:` | Only while the program runs. Good for tests |
 | `postgres://user:password@host:5432/name` | A PostgreSQL server |
+| `mysql://user:password@host:3306/name` | A MySQL or MariaDB server |
+
+With MySQL and MariaDB, make the database with `create database shop character set utf8mb4`, so that every language and emoji fits.
 
 Keep the address out of your code: `connect(env("DATABASE_URL") else "sqlite:shop.db")`. Write a special character in a password as `%40` and so on.
 
@@ -46,7 +49,7 @@ If your provider signs its own certificates, put its certificate file in the var
 - A list becomes several values: `where id in ({ids})`. An empty list matches nothing.
 - A query can hold another: `sql "{base} order by name"`.
 - Do not put quotes around `{ }`. The checker tells you if you do.
-- If PostgreSQL cannot guess a type, say it: `{x}::int`.
+- If PostgreSQL cannot guess a type, say it: `{x}::int`. In MySQL: `cast({x} as signed)`.
 - Names of tables and columns cannot be values. For those there is `unsafe_sql(text)`. Never give it anything a visitor typed.
 
 ## Asking and changing
@@ -57,7 +60,7 @@ If your provider signs its own certificates, put its certificate file in the var
 | `db.run(sql "...")` | how many rows were changed |
 | `db.script(sql "...; ...")` | nothing. For several commands without values |
 
-`Type` can be your own type, whose fields are found by column name, or `Int`, `Float`, `Text`, `Bool`, `Date` or `Money` for one column. If a column can be null, the field must be `T?`. A wrong or missing column is a clear failure, not a surprise later.
+`Type` can be your own type, whose fields are found by column name, or `Int`, `Float`, `Text`, `Bool`, `Date`, `Money` or `Bytes` for one column. If a column can be null, the field must be `T?`. A wrong or missing column is a clear failure, not a surprise later.
 
 `Money` is stored as text such as `12.50 USD`. To add it up inside the database, keep the number and the currency in columns of their own.
 
@@ -75,7 +78,45 @@ fun move_inside(tx: Database, a: Int, b: Int, amount: Int) -> Nothing!
 If the function fails or crashes, everything in it is undone. A transaction inside a transaction can be undone on its own. Inside, always use `tx`, not `db`.
 
 ## Many tasks at once
-A `Database` can be shared by every task. PostgreSQL gets up to 10 connections, and a dropped one is replaced. A query that was under way when a connection dropped fails, because nobody can know whether it was done. SQLite handles one query at a time.
+A `Database` can be shared by every task. PostgreSQL and MySQL get up to 10 connections, and a dropped one is replaced. A query that was under way when a connection dropped fails, because nobody can know whether it was done. SQLite handles one query at a time.
+
+## Redis
+```
+db := try connect_redis("redis://:password@localhost:6379")
+try db.set("greeting", "hello", seconds: 60)
+say try db.get("greeting")
+visits := try db.add("visits")
+```
+`get set delete add expire` for single values, `push` and `pop` for lists (`pop("jobs", seconds: 30)` waits for one), `publish` and `subscribe` for messages. Anything else: `db.command(["HSET", "a", "b", "c"])`. `rediss://` is the encrypted kind, with the certificate checked. `redis://` is not encrypted, so use it only inside a private network.
+
+```
+fun heard(message: Text)
+  say message
+
+db := try connect_redis("redis://:password@localhost:6379")
+try db.subscribe("news", heard)    # goes on until the connection breaks
+```
+To listen while doing other work, put the last line in a function that handles the failure, and `start` that.
+
+## MongoDB
+```
+type Customer
+  _id: Text?
+  name: Text
+  age: Int?
+
+db := try connect_mongo("mongodb://user:password@localhost:27017/shop?authSource=admin")
+id := try db.insert("customers", Customer(nothing, "Asha", 30))
+adults := try db.find(Customer, "customers", json {"age": {"$gte": 18}}, sort: json {"name": 1}, limit: 20)
+one := try db.one(Customer, "customers", json {"_id": id})
+try db.update("customers", json {"_id": id}, json {"$set": {"age": 31}})
+try db.delete("customers", json {"_id": id})
+```
+Addresses from MongoDB Atlas (`mongodb+srv://...`) work as they are. For other servers add `tls=true` to encrypt; the certificate is then checked. Also `count`, and `db.command(json {...})` for everything else.
+
+A `Text` in a filter always stays a text, so a visitor cannot slip in an operator. Do not put a `Json` that a visitor sent straight into a filter.
+
+Ids are texts of 24 letters and digits. Dates come back as `2026-12-24T08:00:00.000Z`; to store or compare one, write `{"$date": "2026-12-24T08:00:00Z"}`. Signing in works with SCRAM-SHA-256, which every MongoDB since 4.0 has. Transactions and change streams are not there yet.
 
 ## Not there yet
-Raw bytes, arrays as columns, `copy`, listening for notifications, and reading a very large result row by row. `db.all` keeps the whole result in memory.
+Arrays as columns, `copy`, listening for notifications, and reading a very large result row by row. `db.all` keeps the whole result in memory.

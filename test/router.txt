@@ -1,0 +1,21 @@
+200 {"hi":"7","n":1.5,"l":[1,"a",{"z":null}],"d":"2026-01-01"} {}
+200 {"hi":"7","n":1.5,"l":[1,"a",{"z":null}],"d":"2026-01-01"} {"access-control-allow-origin": "https://x.y", "vary": "origin"}
+204  {"access-control-allow-origin": "https://x.y", "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE", "access-control-allow-headers": "content-type", "access-control-max-age": "600", "vary": "origin"}
+404 {"error":"Not found"} {}
+405 {"error":"This address does not take DELETE"} {"allow": "GET"}
+200 {"rest":"a/b/c"} {}
+200 {"rest":""} {}
+401 {"error":"This is not a valid token"} {}
+200 {"ok":true} {}
+401 {"error":"This token was not signed with our key"} {}
+401 {"error":"This token was not signed with our key"} {}
+401 {"error":"This token was signed in another way"} {}
+<6 bytes>
+6
+true
+él
+true
+true
+[[3, 9], [1, 1], [2, 4]]
+{}
+[1,{"a":{"name":"B","age":2}}]

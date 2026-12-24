@@ -84,7 +84,7 @@ V rt_get(V h, V name) { return getf(h, name); }
 void rt_factType(const char *name, int n, const char *const *f) { if (nfd == 512) rt_crash("Too many kinds of fact", -1); fdecls[nfd++] = (FDecl){ name, n, f }; }
 void rt_decision(const char *name, const char *hash, V (*affects)(V, V), int nr, const Rule *r, int np, const Repair *p) { if (ndecs == 512) rt_crash("Too many decisions", -1); decs[ndecs++] = (Decl){ name, hash, affects, nr, np, r, p }; }
 static Decl *decl(V name) { for (int i = 0; i < ndecs; i++) if (!strcmp(decs[i].name, STR(name)->s)) return &decs[i]; crashf(-1, "The decision %s is in the ledger but not in this program", STR(name)->s); }
-V rt_fact(const char *t, V id, int n, const char *const *names, V *v, int pos) {
+V rt_fact(const char *t, V id, int n, const char *const *names, V *v, int pos) { extern int rt_shared; if (rt_shared) rt_crash("Facts and decisions live in one place, so a program that uses them needs workers: 1", pos);
   if (S.track) rt_crash("A fact cannot be recorded inside a decision", pos); if (s_Text_is_empty(s_Text_trim(id)) == TRUE_) crashf(pos, "%s needs an id that is not empty", t);
   V h = mkfact(str_c(t), id), k = hkey(h); HM *m = hm_new(); for (int i = 0; i < n; i++) hm_put(m, str_c(names[i]), enc(v[i])); V fields = dict_from(m), old = hm_get(S.facts, k);
   if (old != UNSET) { if (!rt_eq(((FactRec *)(uintptr_t)old)->first, json_of(fields))) crashf(pos, "%s \"%s\" is already recorded with different values", t, STR(id)->s); return h; } Ev *e = ev(FACT_); e->fact = k; e->fields = fields; ATOMIC(emit(e)); return h;
@@ -177,3 +177,6 @@ void store_read(const char *p) {
 }
 void store_load(void) { if (!path) return; store_read(path); fd = open(path, O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC, 0600); if (fd < 0) { fprintf(stderr, "Cannot write the ledger %s: %s\n", path, strerror(errno)); exit(1); } }
 int store_count(void) { return evn; }
+
+int store_busy(void) { return evn > 0; }
+int rt_ledger_on(void) { return fd >= 0; }

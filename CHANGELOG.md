@@ -1,5 +1,22 @@
 # Changes
 
+## 0.4.0 - 2026-12-24
+
+- `router()`: routes, path values, checks before every request, files, CORS.
+- Uploads and a `Bytes` type for pictures and other raw data. Databases and `fetch` use it too.
+- Live connections (WebSockets).
+- Signed tokens: `make_jwt` and `read_jwt`.
+- MySQL and MariaDB through `connect`. MongoDB through `connect_mongo`, Atlas included. Redis through `connect_redis`.
+- HTTPS in the server, with certificates from Let's Encrypt that come and renew by themselves.
+- `workers` runs a server on several processor cores, and `parallel` does the same for heavy calculation.
+- Servers finish what they began before they stop.
+- `json {...}` for data of mixed types, and `"""` for texts of several lines.
+- Uploads get time according to their size, so slow phones can finish.
+- `%` is faster.
+- `examples/chat`, a live chat with accounts and photos.
+
+What changed for old programs: `router` and `Router` are now library names. `reply.body` is empty for pictures and other raw data; use `reply.bytes`.
+
 ## 0.3.0 - 2026-12-24
 
 - Databases: PostgreSQL and SQLite are built in, with typed rows, transactions and shared connections. `sql "..."` keeps values out of the query.

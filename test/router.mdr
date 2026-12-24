@@ -1,0 +1,49 @@
+type User
+  name: Text
+  age: Int
+key := "k".repeat(32)
+fun home(request: Request) -> Response
+  give json_response(json {"hi": request.param("id"), "n": 1.5, "l": [1, "a", {"z": nothing}], "d": 2026-01-01})
+fun login(request: Request) -> Response!
+  u := try from_json(User, request.body)
+  give json_response({"token": make_jwt(u, key)})
+fun guard(request: Request) -> Response?!
+  if request.path.starts_with("/me")
+    me := read_jwt(User, request.token() else "", key) else why => User(why, 0)
+    if me.age == 0
+      give json_response({"error": me.name}, 401)
+  give nothing
+app := router()
+  .get("/u/:id", home)
+  .get("/me", r => json_response({"ok": true}))
+  .post("/login", login)
+  .get("/f/*rest", r => json_response({"rest": r.param("rest")}))
+  .before(guard)
+  .cors(["https://x.y"])
+fun ask_it(m: Text, p: Text, b: Text = "", h: Map<Text, Text> = {})
+  r := app.answer(Request(m, p, {}, b, h))
+  say "{r.status} {r.body} {r.headers else {}}"
+ask_it("GET", "/u/7")
+ask_it("GET", "/u/7/", h: {"origin": "https://x.y"})
+ask_it("OPTIONS", "/u/7", h: {"origin": "https://x.y", "access-control-request-method": "GET"})
+ask_it("GET", "/u")
+ask_it("DELETE", "/u/7")
+ask_it("GET", "/f/a/b/c")
+ask_it("GET", "/f")
+ask_it("GET", "/me")
+t := make_jwt(User("Asha", 3), key)
+ask_it("GET", "/me", h: {"authorization": "Bearer {t}"})
+ask_it("GET", "/me", h: {"authorization": "Bearer {t}x"})
+ask_it("GET", "/me", h: {"authorization": "Bearer {t.slice(0, t.length() - 4)}AAAA"})
+none := to_base64("\{\"alg\":\"none\"\}") + "." + to_base64("\{\"name\":\"x\",\"age\":1,\"exp\":99999999999\}") + "."
+ask_it("GET", "/me", h: {"authorization": "Bearer {none}"})
+b := to_bytes("héllo")
+say b
+say b.length()
+say b.slice(0, 2).text() is nothing
+say b.slice(1, -2).text() else "?"
+say bytes_from_base64(b.base64()) == b
+say b.sha256() == sha256("héllo")
+say parallel([3, 1, 2], x => [x, x * x])
+say json {}
+say json [1, json {"a": User("B", 2)}]

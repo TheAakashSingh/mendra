@@ -2,11 +2,12 @@
 // that emit-c.js makes native and emit-js.js makes runnable in a browser.
 import { parse, MendraError } from './syntax.js';
 import { PRELUDE } from './prelude.js';
+import { LIBRARY } from './library.js';
 
 // ---- types ----
 const P = n => ({ k: 'prim', n });
-const Int = P('Int'), Float = P('Float'), Text = P('Text'), Bool = P('Bool'), DateT = P('Date'), Money = P('Money'), Json = P('Json'), Sql = P('Sql'), Html = P('Html'), Database = P('Database'), Nothing = P('Nothing'), Never = P('Never'), Any = P('Any');
-const PRIMS = { Int, Float, Text, Bool, Date: DateT, Money, Json, Sql, Html, Database, Nothing };
+const Int = P('Int'), Float = P('Float'), Text = P('Text'), Bool = P('Bool'), DateT = P('Date'), Money = P('Money'), Json = P('Json'), Sql = P('Sql'), Html = P('Html'), Database = P('Database'), Bytes = P('Bytes'), Socket = P('Socket'), Redis = P('Redis'), Mongo = P('Mongo'), Nothing = P('Nothing'), Never = P('Never'), Any = P('Any');
+const PRIMS = { Int, Float, Text, Bool, Date: DateT, Money, Json, Sql, Html, Database, Bytes, Socket, Redis, Mongo, Nothing };
 const list = t => ({ k: 'list', t }), map = (a, b) => ({ k: 'map', a, b }), opt = t => (t = r(t), t.k === 'opt' || t === Any ? t : { k: 'opt', t }), meta = () => ({ k: 'meta', to: null });
 const r = t => { while (t.k === 'meta' && t.to) t = t.to; return t; };
 function name(t) {
@@ -53,7 +54,7 @@ export function source(n) { // a syntax tree back to Mendra text
   const a = x => source(x), ar = l => l.map(x => (x.name ? x.name + ': ' : '') + a(x.value)).join(', ');
   switch (n.k) {
     case 'lit': return n.t === 'nothing' ? 'nothing' : n.v; case 'str': return '"' + n.parts.map(p => typeof p === 'string' ? p : `{${a(p)}}`).join('') + '"'; case 'name': return n.name;
-    case 'field': return `${a(n.a)}.${n.name}`; case 'call': return `${a(n.f)}(${ar(n.args)})`; case 'index': return `${a(n.a)}[${a(n.i)}]`; case 'tagged': return n.tag + ' ' + a({ ...n, k: 'str' }); case 'typearg': return n.t.name; case 'with': return `${a(n.a)} with (${ar(n.args)})`;
+    case 'field': return `${a(n.a)}.${n.name}`; case 'call': return `${a(n.f)}(${ar(n.args)})`; case 'index': return `${a(n.a)}[${a(n.i)}]`; case 'tagged': return n.tag + ' ' + a({ ...n, k: 'str' }); case 'typearg': return n.t.name; case 'jsonlit': return 'json {...}'; case 'with': return `${a(n.a)} with (${ar(n.args)})`;
     case 'bin': return `${a(n.a)} ${n.op} ${a(n.b)}`; case 'un': return n.op === 'not' ? `not ${a(n.a)}` : `-${a(n.a)}`; case 'is': return `${a(n.a)} is ${n.neg ? 'not ' : ''}${n.what ?? 'nothing'}`; case 'old': return `old ${a(n.a)}`; case 'try': return `try ${a(n.a)}`;
     case 'else': return `${a(n.a)} else ${a(n.b)}`; case 'cond': return `if ${a(n.c)} then ${a(n.a)} else ${a(n.b)}`; case 'list': return `[${n.items.map(a).join(', ')}]`; case 'lambda': return `(${n.ps.join(', ')}) => ${a(n.body)}`; default: return '...';
   }
@@ -84,10 +85,11 @@ class Compiler {
   // ---- modules and declarations ----
   module(path, main, at) {
     if (this.mods.has(path)) { const m = this.mods.get(path); if (!m.done) throw this.bad('M100', `${path} is used in a circle`, at, 'Move the shared parts into a third file.'); return m; }
-    const src = this.read(path); if (src === null || src === undefined) throw this.bad('M101', `I can't find the file ${path}`, at);
+    const src = LIBRARY[path]?.source ?? this.read(path); if (src === null || src === undefined) throw this.bad('M101', `I can't find the file ${path}`, at);
     this.sources[path] = src;
     const m = { id: this.mods.size, path, names: new Map(), done: false }; this.mods.set(path, m); this.files.push(path);
     const tree = this.guard(() => parse(src, path), null); if (!tree) { m.done = m.broken = true; return m; }
+    for (const [lib, { names }] of Object.entries(LIBRARY)) if (!this.mods.has(lib) && names.some(n => new RegExp(`\\b${n}\\b`).test(src))) { const o = this.module(lib, false); for (const n of names) this.std.set(n, o.names.get(n)); } // parts of the library that are written in Mendra
     const uses = tree.body.filter(d => d.k === 'use');
     for (const u of uses) { this.guard(() => {
       let base = path, want = u.path;
@@ -129,6 +131,7 @@ class Compiler {
     const m = this.mods.get(entry), kind = e => e.kind === 'local' ? name(settle(e.ty)) : e.kind, out = [];
     for (const [n, e] of [...this.std, ...(m?.names ?? [])]) if (!/^\p{Lu}\p{L}*_/u.test(n)) out.push({ name: n, kind: kind(e), detail: e.sig ? `${n}(${e.sig.params.map(p => p.name + ': ' + name(p.ty)).join(', ')})${r(e.sig.ret) === Nothing ? '' : ' -> ' + name(e.sig.ret)}${e.sig.fails ? '!' : ''}` : e.kind === 'local' ? `${n}: ${name(e.ty)}` : `${e.kind} ${n}` });
     for (const [n, e] of this.std) { const x = /^(\p{Lu}\p{L}*?)_(.+)$/u.exec(n); if (x) out.push({ name: x[2], kind: 'method', detail: `${x[1]}.${x[2]}(${e.sig.params.slice(1).map(p => p.name + ': ' + name(p.ty)).join(', ')}) -> ${name(e.sig.ret)}` }); }
+    for (const lib of Object.keys(LIBRARY)) { const m = this.mods.get(lib); if (m) for (const [n, e] of m.names) if (e.kind === 'fun' && e.share && !LIBRARY[lib].names.includes(n)) out.push({ name: n, kind: 'method', detail: `Router.${n}(${e.sig.params.slice(1).map(p => p.name + ': ' + name(p.ty)).join(', ')})` }); }
     return out;
   }
   info(what) { const i = { what, refs: new Set(), impure: null }; this.infos.push(i); return i; }
@@ -138,6 +141,7 @@ class Compiler {
   }
   descr(d, name, fields, std, choice) { d.tid = this.types.length; this.types.push({ name, fields: fields.map(f => f.name), std: !!std, choice: !!choice }); }
   declare(d, std) {
+    if (!std) d.home = this.mod;
     if (d.k === 'fun') { const i = std ? null : this.info(d.name); this.add(d.name, { kind: 'fun', d, name: d.name, info: i, share: d.share, ir: ['f', std ? 0 : this.mod.id, d.name], std, pure: std ? d.pure : undefined, sig: null }, d); }
     else if (d.k === 'type') { this.descr(d, d.name, d.fields, std); this.add(d.name, { kind: 'type', d, share: d.share }, d); }
     else if (d.k === 'choice') { const e = { kind: 'choice', d, share: d.share, variants: d.variants }; for (const v of d.variants) this.descr(v, v.name, v.fields, false, true); this.add(d.name, e, d); for (const v of d.variants) this.add(v.name, { kind: 'variant', v, d, share: d.share }, v); }
@@ -384,6 +388,7 @@ class Compiler {
       }
       case 'lambda': return this.lambda(e, inner, want);
       case 'tagged': return this.tagged(e, inner);
+      case 'jsonlit': return { ty: Json, ir: this.json(e.a, inner) };
       case 'typearg': throw this.bad('M173', 'This is a type, not a value', e);
       case 'old': {
         if (c.mode !== 'repair') throw this.bad('M171', '"old" only works inside a repair', e); let p = e.a; while (p.k === 'field') p = p.a; if (e.a.k !== 'field' || p.k !== 'name') throw this.bad('M171', '"old" needs a field, like old claim.amount', e);
@@ -413,11 +418,13 @@ class Compiler {
     if (this.method(t, e.name)) throw this.bad('M175', `${e.name} is a function`, e, `Write .${e.name}().`); if (t.d?.k === 'choice') throw this.bad('M140', `${name(t)} is a choice, so its fields depend on the option`, e, 'Use "match" to look inside.');
     throw this.bad('M140', `${name(t)} has no field called ${e.name}`, e, near(e.name, [...(t.d?.ps ?? []).map(p => p.name), ...this.methods(t)]));
   }
-  kindOf(t) { return t.k === 'list' ? 'List' : t.k === 'map' ? 'Map' : t.k === 'prim' ? t.n : null; }
-  method(t, n) { return this.std.get(this.kindOf(t) + '_' + n) ?? (t === Int ? this.std.get('Float_' + n) : undefined); }
+  kindOf(t) { return t.k === 'list' ? 'List' : t.k === 'map' ? 'Map' : t.k === 'prim' ? t.n : t.k === 'named' && t.d.k === 'type' && this.types[t.d.tid].std ? t.d.name : null; }
+  method(t, n) { // also what the module of a type shares for it, so a package's types bring their functions along
+    const m = this.std.get(this.kindOf(t) + '_' + n) ?? (t === Int ? this.std.get('Float_' + n) : undefined); if (m) return m; const x = t.k === 'named' && t.d.home && t.d.home !== this.mod ? t.d.home.names.get(n) : null, p = x?.kind === 'fun' && x.share && x.sig ? x.sig.params[0] : null; return p && r(p.ty).d === t.d ? x : undefined;
+  }
   // How to read a value of this type from JSON or a database, as a short text the engine understands.
   shape(t, at, why, flat) {
-    t = r(t); const no = m => { throw this.bad('M190', m, at); }, S = { Int: 'i', Float: 'f', Text: 't', Bool: 'b', Date: 'd', Money: 'm' };
+    t = r(t); const no = m => { throw this.bad('M190', m, at); }, S = { Int: 'i', Float: 'f', Text: 't', Bool: 'b', Date: 'd', Money: 'm' }; if (t === Bytes) return 'y';
     if (t === Any) return 't'; if (t.k === 'prim' && S[t.n]) return S[t.n]; if (t === Json && !flat) return 'j'; if (t.k === 'opt') return '?' + this.shape(t.t, at, why, flat);
     if (flat) no(`A database column cannot be read as ${name(t)}`); if (t.k === 'list') return '[' + this.shape(t.t, at, why); if (t.k === 'map') { if (r(t.a) !== Text) no('Only a Map with Text keys can be read from JSON'); return '{' + this.shape(t.b, at, why); }
     if (t.k !== 'named' || t.d.k === 'fact') no(`${name(t)} cannot be read from ${why}`); if (t.d.gen.length) no(`${name(t)} cannot be read from ${why}, because it has type parameters`);
@@ -428,7 +435,7 @@ class Compiler {
       if (typeof p === 'string') { before += p; ir.push(['str', p]); return; } const v = this.expr(p, c), t = r(v.ty), b = t.k === 'opt' ? r(t.t) : t; this.value(v, p);
       if (e.tag === 'sql') {
         if ((before.match(/'/g)?.length ?? 0) % 2) throw this.bad('M191', 'Remove the quotes around this value', p, 'Mendra sends values separately, so they need no quotes: where name = {name}'); before += '?';
-        const T = { Int: 'bigint', Float: 'double precision', Text: 'text', Bool: 'boolean', Date: 'date', Money: 'text' }; if (t.k === 'list') { const k = T[r(t.t).n]; if (!k && r(t.t) !== Never && r(t.t).k !== 'meta') throw this.bad('M192', `${name(t)} cannot go into sql`, p); ir.push(['r', 'sqlList', v.ir, ['str', k ?? 'text']]); return; }
+        const T = { Int: 'bigint', Float: 'double precision', Text: 'text', Bool: 'boolean', Date: 'date', Money: 'text', Bytes: 'bytea' }; if (t.k === 'list') { const k = T[r(t.t).n]; if (!k && r(t.t) !== Never && r(t.t).k !== 'meta') throw this.bad('M192', `${name(t)} cannot go into sql`, p); ir.push(['r', 'sqlList', v.ir, ['str', k ?? 'text']]); return; }
         if (t !== Sql && !T[b.n] && b !== Any && b.k !== 'meta' && b !== Never) throw this.bad('M192', `${name(t)} cannot go into sql`, p, b === Json ? 'Use to_json(...) to store it as text.' : 'Use Int, Float, Text, Bool, Date, Money, a List of these, or another sql text.');
       } else {
         const low = before.toLowerCase(), inside = x => low.lastIndexOf('<' + x) > low.lastIndexOf('</' + x), tag = low.lastIndexOf('<') > low.lastIndexOf('>'); if (['script', 'style'].some(inside) && !tag) throw this.bad('M193', 'A value cannot go inside <script> or <style>', p, 'Put it in an attribute, like data-name="{name}", and read it from there.');
@@ -436,12 +443,19 @@ class Compiler {
       } ir.push(v.ir);
     }); return { ty: e.tag === 'sql' ? Sql : Html, ir: ['r', e.tag, ['many', ir]] };
   }
-  typed(e, c, fn, self, flat) { // from_json(User, text), db.all(User, sql "..."), db.one(User, sql "...")
-    const [a, b] = e.args; if (e.args.length !== 2 || a.value.k !== 'typearg' || b.name) throw this.bad('M194', `${fn} needs a type first`, e, flat ? `Like db.${fn}(User, sql "select name, age from users")` : 'Like from_json(User, text)'); const t = this.type(a.value.t), want = flat ? Sql : Text, v = this.expr(b.value, c); this.want(v, want, b.value);
-    let shape; if (flat && t.d?.k === 'type') { this.shape(t, a.value, 'a database'); for (const f of t.d.ps ?? []) this.shape(f.ty, a.value, 'a database', true); shape = `#${t.d.tid};`; } else shape = this.shape(t, a.value, 'JSON', flat);
-    if (!flat) return { ty: t, ir: ['std', 'from_json', [['str', shape], v.ir]], fails: true }; c.info.impure ??= 'it uses a database'; return { ty: fn === 'all' ? list(t) : opt(t), ir: ['std', 'Database_' + fn, [self.ir, ['str', shape], v.ir]], fails: true };
+  typed(e, c, fn, self, kind) { // calls that start with a type: from_json(User, text), db.all(User, sql "..."), mongo.find(User, "users", json {...})
+    const like = { json: 'Like from_json(User, text)', jwt: 'Like read_jwt(User, token, key)', db: `Like db.${fn}(User, sql "select name, age from users")`, mongo: `Like db.${fn}(User, "users", json {"name": "Asha"})` }[kind], none = { k: 'jsonlit', a: { k: 'map', items: [] } };
+    const [a, ...rest] = e.args; if (a?.value.k !== 'typearg') throw this.bad('M194', `${fn} needs a type first`, e, like); const t = this.type(a.value.t), T = (name, ty, def) => ({ name, ty, def });
+    const ps = { json: [T('source', Text)], jwt: [T('token', Text), T('key', Text)], db: [T('query', Sql)], mongo: [T('collection', Text), T('filter', Json, none), ...(fn === 'find' ? [T('sort', Json, none), T('limit', Int, { k: 'lit', t: 'int', v: '0' })] : [])] }[kind], { ir } = this.invoke(fn, [], ps, rest, e, c);
+    let shape; if (kind === 'db' && t.d?.k === 'type') { this.shape(t, a.value, 'a database'); for (const f of t.d.ps ?? []) this.shape(f.ty, a.value, 'a database', true); shape = `#${t.d.tid};`; } else shape = this.shape(t, a.value, kind === 'db' || kind === 'mongo' ? 'a database' : 'JSON', kind === 'db');
+    if (kind === 'json' || kind === 'jwt') { if (kind === 'jwt') c.info.impure ??= 'it reads the clock'; return { ty: t, ir: ['std', fn, [['str', shape], ...ir]], fails: true }; }
+    c.info.impure ??= 'it uses a database'; return { ty: fn === 'one' ? opt(t) : list(t), ir: ['std', `${kind === 'db' ? 'Database' : 'Mongo'}_${fn}`, [self.ir, ['str', shape], ...ir]], fails: true };
   }
-  methods(t) { const p = this.kindOf(t) + '_'; return [...this.std.keys()].filter(k => k.startsWith(p)).map(k => k.slice(p.length)); }
+  json(x, c) { // json {"name": name, "tags": ["a", 1]}: values of different types side by side
+    if (x.k === 'map') return ['r', 'json_obj', ['many', x.items.length ? x.items.flatMap(([k, v]) => { const y = this.expr(k, c, Text); this.want(y, Text, k, 'A name in JSON must be Text'); return [y.ir, this.json(v, c)]; }) : [['nil']]]]; if (x.k === 'list') return ['r', 'json_arr', ['many', [['nil'], ...x.items.map(i => this.json(i, c))]]];
+    const v = this.expr(x, c), t = r(v.ty); this.value(v, x); if (['fn', 'task'].includes(t.k) || [Sql, Database, Socket, Redis, Mongo].includes(t)) throw this.bad('M195', `${name(t)} cannot go into JSON`, x); return ['std', 'json_value', [v.ir]];
+  }
+  methods(t) { const p = this.kindOf(t) + '_'; return [...[...this.std.keys()].filter(k => k.startsWith(p)).map(k => k.slice(p.length)), ...(t.k === 'named' && t.d.home ? [...t.d.home.names].filter(([, x]) => x.kind === 'fun' && x.share && x.sig?.params.length && r(x.sig.params[0].ty).d === t.d).map(x => x[0]) : [])]; }
   lambda(e, c, want) {
     const w = want && r(want).k === 'fn' ? r(want) : null; if (!w) throw this.bad('M176', "I can't tell what this small function takes", e, 'Pass it straight to a function, or use "fun".'); if (w.ps.length !== e.ps.length) throw this.bad('M176', `This needs a function with ${w.ps.length} parameter${w.ps.length === 1 ? '' : 's'}`, e);
     const x = this.sub(c, { fails: !!w.fails, loop: null, fn: null }); for (const [k, v] of x.narrow) if (v.mut || v.fact) x.narrow.delete(k);
@@ -490,7 +504,7 @@ class Compiler {
       }
       if (o?.kind === 'decide') { if (!o.d.pty) return none; if (f.name !== 'reason') throw this.bad('M184', `${o.d.name} has .reason(...), but no ${f.name}`, f); if (c.mode) throw this.bad('M185', 'A reason cannot be used inside a decision', e); const { ir } = this.invoke('reason', [], [{ name: o.d.param.name, ty: o.d.pty }], e.args, e, c); c.info.impure ??= 'it makes a decision'; return { ty: Text, ir: ['r', 'reason', ['str', o.d.name], ir[0]] }; }
       const a = this.expr(f.a, c), t = r(a.ty); if (t === Any) return a; this.value(a, f.a);
-      if (t === Database && (f.name === 'all' || f.name === 'one')) return this.typed(e, c, f.name, a, true);
+      if (t === Database && (f.name === 'all' || f.name === 'one')) return this.typed(e, c, f.name, a, 'db'); if (t === Mongo && (f.name === 'find' || f.name === 'one')) return this.typed(e, c, f.name, a, 'mongo');
       if (t.d?.k === 'type' && t.d.ps?.some(p => p.name === f.name)) v = null;
       else { v = this.method(t, f.name); if (!v) { v = this.G.get(f.name) ?? this.std.get(f.name); if (v?.kind !== 'fun') v = null; } if (v) self = a; else { if (t.k === 'opt') throw this.bad('M174', `This may be nothing, so .${f.name}() is not safe`, f, `Check "${source(f.a)} is not nothing" first, or use "else".`); if (t.k === 'task') throw this.bad('M174', `This task is still running, so .${f.name}() is not ready`, f, `Write (wait ${source(f.a)}).${f.name}()`); throw this.bad('M184', `${name(t)} has no function called ${f.name}`, f, near(f.name, this.methods(t))); } }
     }
@@ -500,7 +514,8 @@ class Compiler {
       const { ir } = this.invoke(what ?? 'This function', [], t.ps.map((ty, i) => ({ name: `value ${i + 1}`, ty })), e.args, e, c); return { ty: t.ret, ir: ['callv', a.ir, ir], fails: t.fails };
     }
     if (v.kind === 'fun') {
-      if (v.std && v.name === 'from_json') return this.typed(e, c, 'from_json');
+      if (v.std && v.name === 'from_json') return this.typed(e, c, 'from_json', null, 'json'); if (v.std && v.name === 'read_jwt') return this.typed(e, c, 'read_jwt', null, 'jwt');
+      if (v.std && v.name === 'parallel') { const info = this.info('parallel'); this.pureChecks.push({ info, parallel: { ...e, file: this.file } }); c.info.refs.add(info); c = { ...c, info }; }
       const s = v.sig; if (!s) return none; this.use(v, c); const { ir, g } = this.invoke(what, s.gen, s.params, e.args, e, c, self);
       for (const [n, set, w] of [['O', ORDERED, 'put in order'], ['N', NUMERIC, 'added up']]) if (v.std && g.has(n)) { const t = r(g.get(n)); if (t !== Never && t !== Any && t.k !== 'meta' && !set.has(t)) throw this.bad('M187', `${name(t)} cannot be ${w}`, e); }
       if (v.std && g.has('K')) { const t = r(g.get('K')); if (t.k !== 'meta' && t.k !== 'gen' && ![Int, Text, Bool, DateT, Never, Any].includes(t)) throw this.bad('M111', `${name(t)} cannot be a Map key`, e); }
@@ -551,6 +566,7 @@ class Compiler {
   boundaries(u, d) { const go = e => { if (e.k === 'bin' && ['and', 'or'].includes(e.op)) { go(e.a); go(e.b); } else if (e.k === 'un') go(e.a); else if (e.k === 'bin' && ['<', '<=', '>', '>='].includes(e.op)) this.questions.push({ line: e.line, file: this.file, decision: d.name, text: `When ${source(e.a)} is exactly ${source(e.b)}, the condition "${source(e)}" is ${e.op.length === 2 ? 'true' : 'false'}. Is that what you mean?` }); }; go(u.when); }
   finish() {
     for (let moved = true; moved;) { moved = false; for (const i of this.infos) if (!i.impure) for (const x of i.refs) if (x.impure) { i.impure = `it uses ${x.what}, and ${x.impure.replace(/^it /, x.what + ' ')}`; moved = true; break; } }
+    for (const { info, parallel: at } of this.pureChecks) if (at && info.impure) this.errors.push(this.bad('M196', `This work cannot run on another processor core, because ${info.impure}`, at, 'Give parallel(...) only calculations. Use "start" for work that waits.')); this.pureChecks = this.pureChecks.filter(x => x.d);
     for (const { info, d } of this.pureChecks) if (info.impure && !this.errors.some(e => e.code === 'M212' && e.line === d.line)) this.errors.push(this.bad('M212', `${d.name} would not give the same answer every time, because ${info.impure}`, d, 'Decisions may only use facts and pure functions, so they can be checked again later.'));
     const ds = new Set(this.pureChecks.map(p => p.d)); for (const d of ds) { const seen = new Set(), go = x => { for (const y of x.reaches) { if (y === d) return true; if (!seen.has(y)) { seen.add(y); if (go(y)) return true; } } return false; }; if (go(d)) this.errors.push(this.bad('M213', `${d.name} depends on itself`, d)); }
   }

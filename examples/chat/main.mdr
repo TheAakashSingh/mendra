@@ -1,0 +1,144 @@
+# Live chat with sign-in and photos: router, signed tokens, database, uploads and WebSockets in one file.
+#
+#   cd examples/chat
+#   mendra run main.mdr
+#
+# Then open http://localhost:8080 in two windows. It uses SQLite unless DATABASE_URL names a PostgreSQL or MySQL server.
+
+type Account
+  name: Text
+  password: Text
+
+type Message
+  author: Text
+  body: Text
+  photo: Text
+
+type Visitor
+  name: Text
+
+# Keep this in the environment on a real server. Without it, everybody is signed out when the program restarts.
+key := env("CHAT_KEY") else random_token()
+people: List<Socket> := []
+
+fun prepare(db: Database) -> Nothing!
+  try db.script(sql "create table if not exists member (name varchar(40) primary key, password varchar(200) not null)")
+  try db.script(sql "create table if not exists message (sent bigint not null, author varchar(40) not null, body varchar(2000) not null, photo varchar(100) not null)")
+
+fun who(request: Request) -> Text?
+  visitor := read_jwt(Visitor, cookie(request, "chat") else "", key) else why => Visitor("")
+  give if visitor.name.is_empty() then nothing else visitor.name
+
+fun tell_all(message: Message)
+  loop p in people
+    p.send(to_json(message))
+
+fun save(db: Database, message: Message) -> Nothing!
+  try db.run(sql "insert into message (sent, author, body, photo) values ({clock()}, {message.author}, {message.body}, {message.photo})")
+  tell_all(message)
+
+fun enter(db: Database, request: Request) -> Response!
+  form := parse_form(request.body)
+  name := (form.get("name") else "").trim()
+  password := form.get("password") else ""
+  if not name.matches("^[\\p\{L\}0-9 ]\{2,30\}$") or password.length() < 10
+    give door("Use a name of 2 to 30 letters, and a password of 10 characters or more")
+  account := try db.one(Account, sql "select name, password from member where name = {name}")
+  if account is nothing
+    try db.run(sql "insert into member (name, password) values ({name}, {hash_password(password)})")
+  else if not check_password(password, account.password)
+    give door("That name is taken, or the password is wrong")
+  # Behind https, add "; Secure" to this cookie.
+  give Response(303, "", "", {"location": "/", "set-cookie": "chat={make_jwt(Visitor(name), key, minutes: 1440)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400"})
+
+fun talk(db: Database, me: Socket, request: Request)
+  name := who(request)
+  if name is nothing
+    give
+  people = people.add(me)
+  loop
+    said := me.receive()
+    if said is nothing
+      stop
+    if not said.trim().is_empty() and said.length() <= 2000
+      save(db, Message(name, said, "")) else why => warn(why)
+  people = people.keep(p => p != me)
+
+fun photo(db: Database, request: Request) -> Response!
+  name := who(request)
+  if name is nothing
+    give json_response({"error": "Sign in first"}, 401)
+  form := parse_upload(request) else why => Form({}, [])
+  ending := {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif"}
+  loop f in form.files
+    kind := ending.get(f.kind)
+    if kind is nothing
+      give json_response({"error": "Send a PNG, JPEG, WebP or GIF picture"}, 415)
+    try make_folder("chat_photos")
+    file := "{uuid()}.{kind}"  # never a name that the visitor chose
+    try write_bytes("chat_photos/{file}", f.content)
+    try save(db, Message(name, "", file))
+  give json_response({"saved": form.files.length()})
+
+fun page(title: Text, body: Html) -> Response
+  give html_response(html """
+    <html lang="en"><meta name="viewport" content="width=device-width"><title>{title}</title><link rel="stylesheet" href="/style.css">
+    <main><h1>{title}</h1>{body}</main></html>
+    """)
+
+fun door(problem: Text = "") -> Response
+  give page("Chat", html """
+    <p role="alert">{problem}</p>
+    <form method="post" action="/enter">
+      <label>Name <input name="name" required></label>
+      <label>Password <input name="password" type="password" required></label>
+      <button>Come in</button>
+    </form>
+    <p>A new name makes a new account.</p>
+    """)
+
+fun line(m: Message) -> Html
+  give html "<li><b>{m.author}</b> {m.body}{if m.photo.is_empty() then html "" else html "<img alt='Photo from {m.author}' src='/photos/{m.photo}'>"}</li>"
+
+fun home(db: Database, request: Request) -> Response!
+  name := who(request)
+  if name is nothing
+    give door()
+  recent := (try db.all(Message, sql "select author, body, photo from message order by sent desc limit 50")).reverse()
+  give page("Hello, {name}", html """
+    <ul id="list">{recent.map(line)}</ul>
+    <form id="say">
+      <input id="text" maxlength="2000" autocomplete="off" aria-label="Message"><button>Send</button>
+      <label>Photo <input id="photo" type="file" accept="image/*"></label>
+    </form>
+    <p id="state" role="status"></p><script src="/chat.js"></script>
+    """)
+
+fun make_app(db: Database) -> Router
+  give router()
+    .get("/", r => try home(db, r))
+    .post("/enter", r => try enter(db, r))
+    .post("/photo", r => try photo(db, r))
+    .socket("/live", (me, r) => talk(db, me, r))
+    .files("/photos", "chat_photos")
+    .files("/", "public")
+
+fun start_chat() -> Nothing!
+  db := try connect(env("DATABASE_URL") else "sqlite:chat.db")
+  try prepare(db)
+  make_app(db).listen(int(env("PORT") else "") else 8080)
+
+if not args().contains("--no-server")
+  try start_chat()
+
+test "signing in and saving a photo"
+  db := try connect("sqlite::memory:")
+  try prepare(db)
+  app := make_app(db)
+  expect app.answer(Request("GET", "/", {}, "")).body.contains("Come in")
+  expect app.answer(Request("POST", "/enter", {}, "name=Asha&password=short")).body.contains("10 characters")
+  reply := app.answer(Request("POST", "/enter", {}, "name=Asha&password=correct+horse"))
+  token := ((reply.headers else {}).get("set-cookie") else "").split(";").first() else ""
+  expect app.answer(Request("GET", "/", {}, "", {"cookie": token})).body.contains("Hello, Asha")
+  expect app.answer(Request("POST", "/enter", {}, "name=Asha&password=another+one")).body.contains("password is wrong")
+  expect app.answer(Request("POST", "/photo", {}, "")).status == 401
