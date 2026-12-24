@@ -1,5 +1,16 @@
 # Changes
 
+## 0.4.1 - 2026-12-24
+
+The first public beta.
+
+- A version for Macs with an Apple chip.
+- Fixed: on a Mac, a task that waited never woke up.
+- The installer knows Mac and Linux, and checks the fingerprint of what it downloads.
+- Every release is built and tested on Intel, ARM and Apple computers.
+
+What Mendra can do is in the README, and what came before is in CHANGELOG.md.
+
 ## 0.4.0 - 2026-12-24
 
 - `router()`: routes, path values, checks before every request, files, CORS.

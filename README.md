@@ -32,16 +32,18 @@ Later, one line fixes the past: `correct policy.ends to 2026-12-31 because "The 
 
 ## Start
 
-Mendra is one 9 MB file for Linux, on Intel, AMD or ARM processors. It needs nothing else.
+> **This is a beta.** Nobody outside its makers has reviewed its security yet. Do not use it for real money or health data.
+
+Mendra is one file that needs nothing else. It runs on Linux (Intel, AMD or ARM) and on a Mac with an Apple chip.
 
 ```
-sh install.sh bin        # puts the right one in ~/.local/bin
+curl -fsSL https://github.com/TheAakashSingh/mendra/releases/latest/download/install.sh | sh
 mendra new hello
 cd hello
 mendra run main.mdr
 ```
 
-On Windows, use it inside WSL. There is no Mac version yet.
+This puts it in `~/.local/bin`. On Windows, use it inside WSL. There is no version for Macs with an Intel chip.
 
 | Command | What it does |
 | --- | --- |
@@ -107,7 +109,8 @@ The compiler checks the program and writes C. `mendra run` turns that into machi
 - There is no public list of packages to search.
 - No HTTP/2, streaming answers or built-in limit on how often a visitor may ask.
 - No interfaces or traits: a function can work for any type, but cannot ask what that type can do.
-- Linux only. The ARM version was tested in an emulator, not on a real ARM computer.
+- No version for Windows itself or for Intel Macs. On a Mac, only SQLite is tested automatically; the other databases are tested on Linux.
+- Automatic certificates were tested with a local certificate server, not yet with Let's Encrypt itself.
 - Native functions called with `extern` are trusted, not checked, and can only take numbers, text and true/false.
 - Syntax may still change before 1.0. Nobody outside its makers has reviewed its security yet.
 - Pay, recover and notify are **instructions**. Mendra records them; your code must carry them out and call `mark_done`.
