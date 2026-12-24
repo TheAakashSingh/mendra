@@ -1,0 +1,29 @@
+added 1
+Item(id: 1, name: "x'); drop table item; --", price: 12.50 USD, made: 2026-12-24, ok: true, weight: 0.1, note: nothing)
+Item(id: 2, name: "नमस्ते 👍 \"q\"", price: -3 KWD, made: 2026-01-01, ok: false, weight: 2, note: "n")
+false
+true
+[1, 2]
+[]
+2
+2
+0
+! Item needs a column called name, but the query does not give one
+[]
+! The value should be a whole number, but the database has "z"
+[]
+! The database said:
+[]
+! The query should give one column, but it gives 2
+[]
+0
+changed my mind
+2
+0
+kept
+4
+! Use db.transaction(...) in place of begin and commit
+Inside a transaction, use the database that the transaction gives you
+4
+! This database is closed
+end

@@ -1,0 +1,71 @@
+type Item
+  id: Int
+  name: Text
+  price: Money
+  made: Date
+  ok: Bool
+  weight: Float
+  note: Text?
+
+fun go(url: Text) -> Nothing!
+  db := try connect(url)
+  try db.script(sql "drop table if exists item; create table item (id int primary key, name text not null, price text not null, made date not null, ok boolean not null, weight double precision not null, note text)")
+  evil := "x'); drop table item; --"
+  n := try db.run(sql "insert into item values ({1}, {evil}, {12.50 USD}, {2026-12-24}, {true}, {0.1}, {nothing})")
+  say "added {n}"
+  try db.run(sql "insert into item values ({2}, {"नमस्ते 👍 \"q\""}, {-3.00 KWD}, {2026-01-01}, {false}, {2}, {"n"})")
+  loop x in try db.all(Item, sql "select * from item order by id")
+    say x
+  say (try db.one(Item, sql "select * from item where name = {evil}")) is nothing
+  say (try db.one(Item, sql "select * from item where id = {99}")) is nothing
+  say try db.all(Int, sql "select id from item where id in ({[1, 2, 3]}) order by id")
+  none: List<Int> := []
+  say try db.all(Int, sql "select id from item where id in ({none})")
+  say try db.one(Int, sql "select count(*) from item")
+  say try db.run(sql "update item set note = {"z"} where id > {0}")
+  say try db.run(sql "delete from item where id = {5}")
+  say db.all(Item, sql "select id from item") else e => fail2(e)
+  say db.all(Int, sql "select note from item") else e => fail3(e)
+  say db.all(Int, sql "selec") else e => fail3(e)
+  say db.all(Int, sql "select id, name from item") else e => fail3(e)
+  r := db.transaction(tx => try work(tx)) else e => e
+  say r
+  say try db.one(Int, sql "select count(*) from item")
+  r2 := db.transaction(tx => try good(tx)) else e => e
+  say r2
+  say try db.one(Int, sql "select count(*) from item")
+  db.run(sql "begin") else e => note(e)
+  mine := db.transaction(tx => try outer(db)) else e => e
+  say mine
+  crashy := try db.one(Int, sql "select count(*) from item")
+  say crashy
+  db.close()
+  db.run(sql "select 1") else e => note(e)
+  say "end"
+
+fun outer(db: Database) -> Text!
+  try db.run(sql "delete from item")
+  give "bad"
+
+fun note(e: Text) -> Int
+  say "! " + e
+  give 0
+fun fail2(e: Text) -> List<Item>
+  say "! " + e
+  give []
+fun fail3(e: Text) -> List<Int>
+  say "! " + e
+  give []
+
+fun work(tx: Database) -> Text!
+  try tx.run(sql "delete from item")
+  say try tx.one(Int, sql "select count(*) from item")
+  fail "changed my mind"
+
+fun good(tx: Database) -> Text!
+  try tx.run(sql "insert into item values (3, 'c', '1.00 USD', '2026-02-02', true, 1.5, null)")
+  tx.transaction(t2 => try work(t2)) else e => e
+  try tx.run(sql "insert into item values (4, 'd', '1.00 USD', '2026-02-02', true, 1.5, null)")
+  give "kept"
+
+go(env("DATABASE_URL") else "sqlite::memory:") else e => warn("FAILED {e}")

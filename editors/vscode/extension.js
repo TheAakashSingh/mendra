@@ -16,5 +16,8 @@ exports.activate = context => {
     vscode.languages.registerCompletionItemProvider('mendra', { provideCompletionItems(doc, at) {
       const dot = /\.\w*$/.test(doc.lineAt(at).text.slice(0, at.character)), list = (names.get(doc.uri.fsPath) ?? []).filter(n => dot ? n.kind === 'method' || n.kind === 'fun' : n.kind !== 'method').map(n => { const i = new vscode.CompletionItem(n.name, vscode.CompletionItemKind[kinds[n.kind] ?? 'Variable']); i.detail = n.detail; return i; });
       return dot ? list : [...list, ...words.map(w => new vscode.CompletionItem(w, vscode.CompletionItemKind.Keyword))]; } }, '.'));
+  context.subscriptions.push(vscode.languages.registerDocumentFormattingEditProvider('mendra', { provideDocumentFormattingEdits: doc => vscode.workspace.isTrusted ? new Promise(done => {
+    const p = spawn(vscode.workspace.getConfiguration('mendra').get('path'), ['format', '--stdin']); let out = ''; p.on('error', () => done([])); p.stdin.on('error', () => {}); p.stdout.setEncoding('utf8'); p.stdout.on('data', d => out += d);
+    p.on('close', code => done(code ? [] : [vscode.TextEdit.replace(new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)), out)])); p.stdin.end(doc.getText()); }) : [] }));
   vscode.workspace.textDocuments.forEach(ask);
 };

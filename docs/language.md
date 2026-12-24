@@ -26,6 +26,8 @@ A typing mistake cannot make a new name by accident, because `=` only works on a
 | `fn(A) -> B` | a function |
 | `Task<T>` | a function that is still running |
 | `Json` | from `parse_json` |
+| `Sql`, `Html` | `sql "... {x}"`, `html "... {x}"`. Values inside are kept safe |
+| `Database` | from `connect` |
 
 Lists and maps never change in place. `xs.add(4)` gives a new list, so write `xs = xs.add(4)`. It is fast.
 
@@ -150,4 +152,4 @@ pure extern fun hypot(a: Float, b: Float) -> Float = "hypot"
 
 **Date:** `year month day weekday` · **Money:** `currency` · **Json:** `get text int float bool list`
 
-Exact types are in `compiler/prelude.js`.
+The rest is in [library.md](library.md) and [database.md](database.md).

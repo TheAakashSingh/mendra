@@ -1,0 +1,182 @@
+# A complete web app: sign-in, a database, forms, and refund decisions that can repair themselves.
+#
+#   mendra run examples/refund_desk.mdr --ledger refunds.jsonl
+#
+# Then open http://localhost:8080. It uses SQLite unless DATABASE_URL names a PostgreSQL server.
+
+type Account
+  name: Text
+  password: Text
+
+type Note
+  author: Text
+  body: Text
+  at: Text
+
+fact Refund
+  customer: Text
+  item: Text
+  price: Money
+  delivered: Date
+  asked: Date
+
+decide refund(r: Refund) -> accept | refuse
+  affects r.customer
+
+  refuse when r.asked - r.delivered > 30
+    because "Asked {r.asked - r.delivered} days after delivery, and the limit is 30"
+  accept otherwise
+    because "Asked within 30 days"
+    pay r.price to r.customer
+
+  repair
+    when refuse becomes accept
+      pay r.price to r.customer
+      notify r.customer, "We were wrong about your {r.item}. {r.price} is on its way."
+    when accept becomes refuse
+      cannot undo "{old r.price} was already paid back"
+      notify r.customer, "We paid you back for your {r.item} by mistake. You can keep the money."
+    when accept changes
+      recover old r.price from old r.customer
+      pay r.price to r.customer
+      notify r.customer, "Your refund is now {r.price}."
+
+# ---- people ----
+fun prepare(db: Database) -> Nothing!
+  try db.script(sql "create table if not exists account (name text primary key, password text not null); create table if not exists session (token text primary key, name text not null, expires bigint not null); create table if not exists note (refund text not null, author text not null, body text not null, at text not null)")
+
+fun sign_up(db: Database, name: Text, password: Text) -> Nothing!
+  if not name.matches("^[\\p\{L\}0-9 ]\{2,40\}$")
+    fail "Use 2 to 40 letters or numbers for the name"
+  if password.length() < 10
+    fail "Use a password of 10 characters or more"
+  added := try db.run(sql "insert into account (name, password) values ({name}, {hash_password(password)}) on conflict do nothing")
+  if added == 0
+    fail "Somebody already uses that name"
+
+fun sign_in(db: Database, name: Text, password: Text) -> Text!
+  account := try db.one(Account, sql "select name, password from account where name = {name}")
+  if account is nothing
+    fail "The name or the password is wrong"
+  if not check_password(password, account.password)
+    fail "The name or the password is wrong"
+  token := random_token()
+  try db.run(sql "insert into session (token, name, expires) values ({sha256(token)}, {name}, {clock() + 86_400_000})")
+  give token
+
+fun person(db: Database, request: Request) -> Text?!
+  token := cookie(request, "session") else ""
+  give try db.one(Text, sql "select name from session where token = {sha256(token)} and expires > {clock()}")
+
+# Every form carries a secret made from the session, so another website cannot send it.
+fun secret(request: Request) -> Text
+  give hmac_sha256(cookie(request, "session") else "", "form")
+
+# ---- pages ----
+fun page(title: Text, body: Html, status: Int = 200) -> Response
+  give html_response(html "<!doctype html><html lang='en'><meta name='viewport' content='width=device-width'><title>{title}</title><link rel='stylesheet' href='/style.css'><main><h1>{title}</h1>{body}</main></html>", status)
+
+fun door(problem: Text = "") -> Response
+  give page("Refund desk", html "<p role='alert'>{problem}</p><form method='post' action='/door'><label>Name <input name='name' required></label><label>Password <input name='password' type='password' required></label><button name='do' value='in'>Sign in</button> <button name='do' value='up'>Make an account</button></form>")
+
+fun row(r: Refund) -> Html
+  give html "<tr><td><a href='/refund/{r.id}'>{r.id}</a><td>{r.customer}<td>{r.item}<td>{r.price}<td>{refund(r)}</tr>"
+
+fun home(name: Text, key: Text, problem: Text = "") -> Response
+  form := html "<h2>New request</h2><p role='alert'>{problem}</p><form method='post' action='/refund'><input type='hidden' name='key' value='{key}'><label>Customer <input name='customer' required></label><label>Item <input name='item' required></label><label>Price in USD <input name='price' inputmode='decimal' required></label><label>Delivered on <input name='delivered' type='date' required></label><button>Decide</button></form>"
+  give page("Hello, {name}", html "<table><tr><th>Request<th>Customer<th>Item<th>Price<th>Outcome</tr>{Refund.all().map(row)}</table>{form}")
+
+fun details(db: Database, r: Refund, key: Text, problem: Text = "") -> Response!
+  notes := (try db.all(Note, sql "select author, body, at from note where refund = {r.id} order by at")).map(n => html "<li><b>{n.author}</b> {n.body} <small>{n.at}</small></li>")
+  told := notices(r.customer).map(n => html "<li>{n}</li>")
+  fix := html "<h2>Was the delivery date wrong?</h2><p role='alert'>{problem}</p><form method='post' action='/fix/{r.id}'><input type='hidden' name='key' value='{key}'><label>Real date <input name='delivered' type='date' value='{r.delivered}' required></label><label>What went wrong <input name='why' required></label><button>Correct it</button></form>"
+  write := html "<h2>Notes</h2><ul>{notes}</ul><form method='post' action='/note/{r.id}'><input type='hidden' name='key' value='{key}'><label>Note <input name='body' required></label><button>Add</button></form>"
+  give page("Request {r.id}", html "<p>{r.customer}, {r.item}, {r.price}, delivered {r.delivered}</p><p><strong>{refund(r)}</strong>. {refund.reason(r)}.</p><h2>Told to the customer</h2><ul>{told}</ul>{fix}{write}<p><a href='/'>Back</a></p>")
+
+# ---- what each address does ----
+fun answer(db: Database, request: Request) -> Response!
+  form := parse_form(request.body)
+  if request.path == "/style.css"
+    give Response(200, "body\{font:17px/1.5 system-ui;margin:0;background:#f6f7f4;color:#1d2a24\}main\{max-width:44rem;margin:auto;padding:1.5rem\}label\{display:block;margin:.7rem 0\}input\{display:block;font:inherit;padding:.5rem;width:100%;box-sizing:border-box\}button\{font:inherit;padding:.5rem 1rem\}table\{width:100%;border-collapse:collapse\}td,th\{text-align:left;padding:.4rem;border-bottom:1px solid #ccd3cc\}[role=alert]\{color:#a11\}", "text/css")
+  if request.path == "/door" and request.method == "POST"
+    name := form.get("name") else ""
+    password := form.get("password") else ""
+    if form.get("do") == "up"
+      try sign_up(db, name, password)
+    token := try sign_in(db, name, password)
+    # Behind https, add "; Secure" to this cookie.
+    give Response(303, "", "", {"location": "/", "set-cookie": "session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400"})
+
+  name := try person(db, request)
+  if name is nothing
+    give door()
+  key := secret(request)
+  if request.method == "POST" and not same_secret(form.get("key") else "", key)
+    give page("That form is out of date", html "<p><a href='/'>Start again</a></p>", 403)
+
+  parts := request.path.split("/")
+  if request.path == "/"
+    give home(name, key)
+  if request.path == "/refund" and request.method == "POST"
+    give add_refund(form) else problem => home(name, key, problem)
+  if parts.length() == 3
+    r := Refund.find(parts[2])
+    if r is not nothing
+      if parts[1] == "refund"
+        give try details(db, r, key)
+      if parts[1] == "note" and request.method == "POST"
+        try db.run(sql "insert into note (refund, author, body, at) values ({r.id}, {name}, {form.get("body") else ""}, {iso_time(clock())})")
+        give redirect("/refund/{r.id}")
+      if parts[1] == "fix" and request.method == "POST"
+        day := date(form.get("delivered") else "")
+        why := (form.get("why") else "").trim()
+        if day is nothing or why.is_empty()
+          give try details(db, r, key, "Give the real date and what went wrong")
+        correct r.delivered to day because why
+        give redirect("/refund/{r.id}")
+  give page("There is nothing here", html "<p><a href='/'>Back</a></p>", 404)
+
+fun add_refund(form: Map<Text, Text>) -> Response!
+  amount := float(form.get("price") else "")
+  day := date(form.get("delivered") else "")
+  customer := (form.get("customer") else "").trim()
+  if amount is nothing or day is nothing or customer.is_empty()
+    fail "Fill in the customer, a price like 12.50, and the day"
+  if amount <= 0 or amount > 100_000
+    fail "The price must be between 0.01 and 100,000"
+  r := Refund("R{Refund.all().length() + 1}", customer: customer, item: form.get("item") else "", price: 1 USD * amount, delivered: day, asked: today())
+  refund(r)
+  give redirect("/refund/{r.id}")
+
+fun handle(db: Database, request: Request) -> Response
+  give answer(db, request) else problem => door(problem)
+
+fun start_desk() -> Nothing!
+  db := try connect(env("DATABASE_URL") else "sqlite:refund_desk.db")
+  try prepare(db)
+  serve(8080, request => handle(db, request))
+
+if not args().contains("--no-server")
+  try start_desk()
+
+fun visit(db: Database, path: Text, body: Text = "", session: Text = "") -> Response
+  give handle(db, Request(if body.is_empty() then "GET" else "POST", path, {}, body, {"cookie": "session={session}"}))
+
+test "from signing in to repairing a wrong decision"
+  db := try connect("sqlite::memory:")
+  try prepare(db)
+  expect visit(db, "/").body.contains("Sign in")
+  expect visit(db, "/door", "do=up&name=Asha&password=short").body.contains("10 characters")
+  reply := visit(db, "/door", "do=up&name=Asha&password=correct+horse")
+  expect reply.status == 303
+  session := ((reply.headers else {}).get("set-cookie") else "").capture("session=(\\w+)") else ["", ""]
+  key := hmac_sha256(session[1], "form")
+  expect visit(db, "/refund", "customer=Ben", session[1]).status == 403
+  late := "key={key}&customer=Ben&item=%3Cb%3ELamp%3C%2Fb%3E&price=20&delivered={today() - 40}"
+  expect visit(db, "/refund", late, session[1]).status == 303
+  shown := visit(db, "/refund/R1", "", session[1]).body
+  expect shown.contains("<strong>refuse</strong>")
+  expect shown.contains("&lt;b&gt;Lamp")
+  visit(db, "/fix/R1", "key={key}&delivered={today() - 5}&why=Wrong+parcel", session[1])
+  expect visit(db, "/refund/R1", "", session[1]).body.contains("We were wrong about your")
+  expect balance("Ben", "USD") == 20 USD

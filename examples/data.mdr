@@ -1,0 +1,34 @@
+# Data from outside: checked on the way in, made safe on the way out.
+type Guest
+  name: Text
+  age: Int
+  email: Text?
+
+fun read(source: Text)
+  guests := from_json(List<Guest>, source) else problem => []
+  say if guests.is_empty() then "Not usable" else "{guests.length()} guests"
+
+good := "[\{\"name\": \"Asha\", \"age\": 34\}, \{\"name\": \"<b>Leo</b>\", \"age\": 29, \"email\": \"leo@example.com\"\}]"
+read(good)
+read("[\{\"name\": \"Asha\", \"age\": \"old\"\}]")
+
+# What exactly is wrong?
+say from_json(Guest, "\{\"name\": \"Asha\", \"age\": \"old\"\}") else problem => Guest(problem, 0)
+
+# A page: every value is made safe by itself
+guests := from_json(List<Guest>, good) else problem => []
+rows := guests.map(g => html "<li>{g.name}, {g.age}</li>")
+say html "<ul>{rows}</ul>"
+
+# A database query: values never become part of the command
+name := "'; drop table guest; --"
+say sql "select * from guest where name = {name}"
+
+# Patterns, tables and secrets
+say "Call 555-0142 or 555-0199".find_all("[0-9]+-[0-9]+")
+say to_csv(guests.map(g => [g.name, text(g.age), g.email else ""]))
+say sha256("Mendra").slice(0, 16)
+
+test "bad data is refused with a clear reason"
+  why := from_json(Guest, "\{\"name\": 5, \"age\": 1\}") else problem => Guest(problem, 0)
+  expect why.name == "name should be a text, but it is a number"

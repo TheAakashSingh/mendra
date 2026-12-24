@@ -26,7 +26,7 @@ typedef struct Co {
 } Co;
 static Co *cur, *mainco, *all, *qh, *qt, *freeco; static int nfree; static ucontext_t back; static Co **parked; static int nparked, cparked; static struct pollfd *pf; static int cpf;
 static int unseen; static V unseen_v[1] = { NIL };
-static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+double rt_now(void); static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 Handler *co_handler(void) { return cur ? cur->handlers : NULL; }
 void handler_push(Handler *h, int crash) { h->up = cur->handlers; h->crash = crash; cur->handlers = h; } void handler_pop(void) { cur->handlers = cur->handlers->up; }
 V task_self(void) { return cur->handle; }
@@ -49,7 +49,7 @@ static Co *co_new(size_t size) {
   c->all = all; if (all) all->prev = c; all = c; c->prev = NULL; getcontext(&c->c); c->c.uc_stack.ss_sp = c->stack + GUARD; c->c.uc_stack.ss_size = size - GUARD; c->c.uc_link = NULL; makecontext(&c->c, trampoline, 0); return c;
 }
 V rt_start(void *f, int n, V *v) {
-  if (n > 8) rt_crash("A started function can take at most 8 values", -1); Co *c = co_new(TASK_STACK); if (!c) rt_crash("There are too many tasks at once", -1); Task *t = gc_alloc(sizeof(Task), 0); t->h.kind = K_TASK; t->value = NIL; t->error = NIL; t->co = c; c->handle = MK(t); c->f = f; c->n = n; memcpy(c->args, v, n * 8ul);
+  if (n > 8) rt_crash("A started function can take at most 8 values", -1); Co *c = co_new(TASK_STACK); if (!c) rt_crash("There are too many tasks at once", -1); Task *t = gc_alloc(sizeof(Task), 0); t->h.kind = K_TASK; t->value = NIL; t->error = NIL; t->co = c; c->handle = MK(t); c->f = f; c->n = n; if (n) memcpy(c->args, v, n * 8ul);
   V keep = c->handle; ready(c); // the new task runs first, up to its first wait, and then this one goes on
   if (qh != c) { Co *p = qh; while (p->next != c) p = p->next; p->next = NULL; c->next = qh; qh = c; qt = p; } Co *me = cur; me->next = c->next; c->next = me; if (qt == c) qt = me; leave(); return keep;
 }
@@ -90,3 +90,9 @@ int co_resolve(const char *host, const char *port, double ms, void *out) {
   pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED); pthread_attr_setstacksize(&a, 1 << 20); if (pthread_create(&t, &a, look, l)) { l->refs = 1; look_done(l); return -1; }
   int ok = co_poll(l->pipe[0], POLLIN, ms), e = -9999; if (ok) { e = l->e; if (!e) { *(struct addrinfo **)out = l->r; l->r = NULL; } } look_done(l); return e;
 }
+
+// Waiting for something other than time or a connection, and work that would keep everyone else waiting.
+void *co_self(void) { return cur; } void co_block(void) { leave(); } void co_wake(void *c) { ready(c); }
+typedef struct { void (*f)(void *); void *a; int fd; } Job; static void *job(void *p) { Job *j = p; j->f(j->a); if (write(j->fd, "x", 1)) {} return NULL; }
+void co_work(void (*f)(void *), void *a) { int p[2]; Job j = { f, a, 0 }; pthread_t t; if (pipe(p)) { f(a); return; } j.fd = p[1]; if (pthread_create(&t, NULL, job, &j)) f(a); else { co_poll(p[0], POLLIN, -1); pthread_join(t, NULL); } close(p[0]); close(p[1]); }
+double rt_now(void) { return now(); }

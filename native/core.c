@@ -110,11 +110,12 @@ V str_n(const char *p, size_t n) { // anything that is not valid UTF-8 becomes a
   size_t i = 0; const uint8_t *u = (const uint8_t *)p; while (i < n && u[i] < 128) i++; char *o;
   if (i == n) { V v = str_raw(n, &o); memcpy(o, p, n); STR(v)->cps = n; return v; }
   size_t bad = 0, k = i; for (int pass = 0;; pass++) {
-    V v = NIL; char *w = NULL; if (pass) { v = str_raw(n + bad * 2, &o); w = o; memcpy(w, p, i); w += i; }
+    V v = NIL; char *w = NULL; if (pass) { v = str_raw(n + bad, &o); w = o; memcpy(w, p, i); w += i; }
     for (k = i; k < n;) {
-      int l = u[k] < 0x80 ? 1 : u[k] >= 0xC2 && u[k] <= 0xDF ? 2 : (u[k] & 0xF0) == 0xE0 ? 3 : u[k] >= 0xF0 && u[k] <= 0xF4 ? 4 : 0, ok = l && k + l <= n; for (int j = 1; ok && j < l; j++) ok = (u[k + j] & 0xC0) == 0x80;
-      if (ok && l == 3) ok = !(u[k] == 0xE0 && u[k + 1] < 0xA0) && !(u[k] == 0xED && u[k + 1] > 0x9F); if (ok && l == 4) ok = !(u[k] == 0xF0 && u[k + 1] < 0x90) && !(u[k] == 0xF4 && u[k + 1] > 0x8F);
-      if (ok) { if (pass) { memcpy(w, p + k, l); w += l; } k += l; } else { if (pass) { memcpy(w, "\xEF\xBF\xBD", 3); w += 3; } else bad++; k++; }
+      int l = u[k] < 0x80 ? 1 : u[k] >= 0xC2 && u[k] <= 0xDF ? 2 : (u[k] & 0xF0) == 0xE0 ? 3 : u[k] >= 0xF0 && u[k] <= 0xF4 ? 4 : 0, j = 1, lo = u[k] == 0xE0 ? 0xA0 : u[k] == 0xF0 ? 0x90 : 0x80, hi = u[k] == 0xED ? 0x9F : u[k] == 0xF4 ? 0x8F : 0xBF; // only the second byte has special limits
+      while (j < l && k + j < n && u[k + j] >= lo && u[k + j] <= hi) { j++; lo = 0x80; hi = 0xBF; }
+      if (l && j == l) { if (pass) { memcpy(w, p + k, l); w += l; } } else if (pass) { memcpy(w, "\xEF\xBF\xBD", 3); w += 3; } else bad += 3 - j;
+      k += j; // a broken start and the bytes that fitted it become one mark, as on the web
     }
     if (pass) return v;
   }
@@ -173,6 +174,9 @@ V rt_money(const char *s) {
   const char *c = strchr(s, ' '); if (!c || strlen(c + 1) != 3) rt_crash("This is not an amount of money", -1); int p = places(c + 1), neg = *s == '-', dot = -1; I m = 0; if (neg) s++;
   for (; s < c; s++) { if (*s == '.') { dot = 0; continue; } if (*s < '0' || *s > '9' || (dot >= p && *s != '0')) rt_crash("This is not an amount of money", -1); if (dot >= p) continue; m = m * 10 + *s - '0'; if (dot >= 0) dot++; if (m > MLIM) rt_crash("This amount of money is too large", -1); }
   for (int i = dot < 0 ? 0 : dot; i < p; i++) m *= 10; char cur[8]; memcpy(cur, c + 1, 4); return money(cur, neg ? -m : m, -1);
+}
+V money_try(V v) { // "12.50 USD", or NIL
+  Str *t = STR(v); const char *q = t->s; if (*q == '-') q++; int d = strspn(q, "0123456789"); if (!d || d > 15) return NIL; q += d; const char *f = q; if (*q == '.') { q++; int k = strspn(q, "0123456789"); if (!k) return NIL; f = q; q += k; } if (*q != ' ' || t->s + t->len != q + 4) return NIL; for (int i = 1; i < 4; i++) if (q[i] < 'A' || q[i] > 'Z') return NIL; int p = places(q + 1); for (const char *x = f + p; x < q; x++) if (*x != '0') return NIL; return rt_money(t->s);
 }
 V money_plain(V v) { Money *x = M(v); int p = places(x->cur); int64_t a = x->m < 0 ? -x->m : x->m, d = p == 0 ? 1 : p == 2 ? 100 : 1000; return p ? str_f("%s%lld.%0*lld %s", x->m < 0 ? "-" : "", (long long)(a / d), p, (long long)(a % d), x->cur) : str_f("%s%lld %s", x->m < 0 ? "-" : "", (long long)a, x->cur); }
 static V money_pretty(V v) {
@@ -282,7 +286,7 @@ int rt_eq(V a, V b) {
   if (isnum(a) || isnum(b)) return isnum(a) && isnum(b) && D(a) == D(b); if (a == b) return 1; if (a < PTAG || b < PTAG) return 0; Hdr *x = P(a), *y = P(b); if (x->kind != y->kind) return 0;
   switch (x->kind) {
     case K_STR: return STR(a)->len == STR(b)->len && !memcmp(STR(a)->s, STR(b)->s, STR(a)->len); case K_DAY: return dayn(a) == dayn(b); case K_MONEY: return M(a)->m == M(b)->m && !strcmp(M(a)->cur, M(b)->cur); case K_FACT: return rt_eq(((Fact *)x)->t, ((Fact *)y)->t) && rt_eq(((Fact *)x)->id, ((Fact *)y)->id);
-    case K_LIST: if (x->n != y->n) return 0; EACH(i, a) if (!rt_eq(LA(a)[i], LA(b)[i])) return 0; return 1; case K_REC: if (((Rec *)x)->t != ((Rec *)y)->t) return 0; for (unsigned i = 0; i < x->n; i++) if (!rt_eq(((Rec *)x)->v[i], ((Rec *)y)->v[i])) return 0; return 1; case K_JSON: return rt_eq(((JsonV *)x)->v, ((JsonV *)y)->v);
+    case K_LIST: if (x->n != y->n) return 0; EACH(i, a) if (!rt_eq(LA(a)[i], LA(b)[i])) return 0; return 1; case K_REC: if (((Rec *)x)->t != ((Rec *)y)->t) return 0; for (unsigned i = 0; i < x->n; i++) if (!rt_eq(((Rec *)x)->v[i], ((Rec *)y)->v[i])) return 0; return 1; case K_JSON: case K_HTML: case K_SQL: return rt_eq(((JsonV *)x)->v, ((JsonV *)y)->v);
     case K_DICT: { V k = s_Map_keys(a), v = s_Map_values(a); HM *m = dict_table(b); if (LN(k) != m->live) return 0; EACH(i, k) { V o = hm_get(m, LA(k)[i]); if (o == UNSET || !rt_eq(LA(v)[i], o)) return 0; } return 1; }
   } return 0;
 }
@@ -292,7 +296,7 @@ static void sh(Sb *b, V v, int in) {
   if (isnum(v)) { Str *s = STR(num_text(D(v))); sb(b, s->s, s->len); return; } if (v < PTAG) { SBS(b, v == TRUE_ ? "true" : v == FALSE_ ? "false" : "nothing"); return; } Hdr *h = P(v); char t[40];
   switch (h->kind) {
     case K_STR: if (in) jstr(b, v); else sb(b, STR(v)->s, STR(v)->len); break; case K_DAY: day_text(v, t); SBS(b, t); break; case K_MONEY: SBS(b, STR(money_pretty(v))->s); break; case K_FN: SBS(b, "<function>"); break; case K_TASK: SBS(b, "<task>"); break;
-    case K_FACT: { Fact *f = (Fact *)h; sb(b, STR(f->t)->s, STR(f->t)->len); sb(b, " ", 1); sb(b, STR(f->id)->s, STR(f->id)->len); break; } case K_JSON: jout(b, v); break;
+    case K_FACT: { Fact *f = (Fact *)h; sb(b, STR(f->t)->s, STR(f->t)->len); sb(b, " ", 1); sb(b, STR(f->id)->s, STR(f->id)->len); break; } case K_JSON: jout(b, v); break; case K_HTML: sb(b, STR(((Wrap *)h)->v)->s, STR(((Wrap *)h)->v)->len); break; case K_SQL: { V l = ((Wrap *)h)->v; EACH(i, l) if (i % 2) SBS(b, "?"); else sb(b, STR(LA(l)[i])->s, STR(LA(l)[i])->len); break; } case K_DB: SBS(b, "<database>"); break;
     case K_LIST: sb(b, "[", 1); EACH(i, v) { if (i) sb(b, ", ", 2); sh(b, LA(v)[i], 1); } sb(b, "]", 1); break; case K_REC: { Rec *r = (Rec *)h; SBS(b, r->t->name); if (!r->n) break; sb(b, "(", 1); for (unsigned i = 0; i < r->n; i++) { if (i) sb(b, ", ", 2); SBS(b, r->t->fields[i]); sb(b, ": ", 2); sh(b, r->v[i], 1); } sb(b, ")", 1); break; }
     case K_DICT: { V k = s_Map_keys(v), x = s_Map_values(v); sb(b, "{", 1); EACH(i, k) { if (i) sb(b, ", ", 2); sh(b, LA(k)[i], 1); sb(b, ": ", 2); sh(b, LA(x)[i], 1); } sb(b, "}", 1); break; }
   }

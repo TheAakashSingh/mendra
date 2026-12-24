@@ -4,10 +4,10 @@ import { readFileSync, readdirSync, writeFileSync, mkdtempSync, mkdirSync } from
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
-import { compile, run, runTests, createRuntime, describe, emitJs, MendraError } from '../compiler/index.js';
+import { compile, run, runTests, createRuntime, describe, emitJs, MendraError, format } from '../compiler/index.js';
 
 const build = (src, more = {}) => compile('main.mdr', p => p === 'main.mdr' ? src : more[p] ?? null);
-const out = (src, host = {}, more, opt) => { const b = build(src, more); assert.deepEqual(b.errors.map(e => `${e.code} ${e.line} ${e.message}`), []); const lines = []; try { run(b, { today: () => '2026-12-24', ...host, say: s => lines.push(s) }, opt); } catch (e) { lines.push('! ' + describe(e, b).split('\n')[0]); } return lines; };
+const out = (src, host = {}, more, opt) => { const b = build(src, more); assert.deepEqual(b.errors.map(e => `${e.code} ${e.line} ${e.message}`), []); const tidy = format(src); assert.equal(format(tidy), tidy); const lines = []; try { run(b, { today: () => '2026-12-24', ...host, say: s => lines.push(s) }, opt); } catch (e) { lines.push('! ' + describe(e, b).split('\n')[0]); } return lines; };
 // Every program below runs twice: in the playground's engine and as real machine code. Both must say the same.
 const MENDRA = process.env.MENDRA ?? new URL('../build/mendra', import.meta.url).pathname, dir = mkdtempSync(tmpdir() + '/mendra-test-'); let n = 0;
 const native = (src, more = {}, cmd = 'run', env = {}) => {
@@ -27,6 +27,7 @@ prints('division', 'say 7 // 2\nsay -7 // 2\nsay -7 % 3\nsay 7 / 2\nsay 1 / 0', 
 prints('precedence', 'say 2 + 3 * 4\nsay (2 + 3) * 4\nsay not true or true\nsay 1 + 1 == 2 and 2 < 3\nsay -2 * -3\nsay 10 - 3 - 2', ['14', '20', 'true', 'true', '6', '5']);
 prints('dates', 'say 2028-02-28 + 1\nsay 2026-03-01 - 2026-02-01\nsay 2026-12-24.weekday()\nsay 2026-01-02 > 2026-01-01', ['2028-02-29', '28', 'Thursday', 'true']);
 prints('text', 'say "a{1 + 1}b {"x".upper()} \\{ok\\}"\nsay "नमस्ते".length()\nsay "👍a".chars()\nsay "a,b".split(",").reverse().join("-")', ['a2b X {ok}', '6', '["👍", "a"]', 'b-a']);
+prints('texts inside texts inside texts', readFileSync(new URL('./nested.mdr', import.meta.url), 'utf8'), ['a b x;"y c', 'a b x;""z" c', 'a b {"a"', 'a b "}"']);
 prints('unicode names', 'दाम := 5\ngröße := 2\nsay दाम * größe', ['10']);
 prints('javascript words are ordinary names', 'class := 1\nnew := 2\narguments := 3\nfun delete(eval: Int) -> Int\n  give eval + 1\nsay delete(class + new + arguments)', ['7']);
 
@@ -105,7 +106,77 @@ rejects('a decision that uses today()', D(RULES.replace('c.score >= 50', 'today(
 rejects('impurity inside a small function', D(RULES.replace('c.score >= 50', '[1].any(x => random() > 0.5)'), FULL), 'M212'); rejects('decisions in a circle', 'fact F\n  w: Text\n' + ['a b', 'b a'].map(s => { const [x, y] = s.split(' '); return `decide ${x}(f: F) -> yes | no\n  affects f.w\n  yes when ${y}(f) is yes\n    because "x"\n  no otherwise\n    because "y"\n  repair\n    when yes or no becomes yes or no\n      notify f.w, "z"\n`; }).join(''), 'M213');
 rejects('old outside a repair', OK + NEW + 'say old a.score', 'M171'); rejects('changing a fact in place', OK + NEW + 'a.score = 5', 'M020');
 test('questions about edges', () => assert.match(build(OK).questions[0].text, /exactly 50.*true/));
-for (const f of readdirSync(new URL('../examples', import.meta.url))) test('example ' + f, () => { const p = new URL('../examples/' + f, import.meta.url), b = compile(f, x => { try { return readFileSync(new URL('../examples/' + x, import.meta.url), 'utf8'); } catch { return null; } }); assert.deepEqual(b.errors, []); for (const t of runTests(b, { today: () => '2026-12-24' })) assert.ok(t.ok, t.error); });
+// ---- the library ----
+const J = 'type User\n  name: Text\n  age: Int?\n  tags: List<Text>\n  born: Date?\n  pay: Money?\n  extra: Json?\nchoice Shape\n  Dot\n  Box(w: Float, inner: Shape?)\nfun try_user(s: Text)\n  u := from_json(User, s) else e => User(e, tags: [])\n  say u\n';
+prints('json into types', J + String.raw`try_user("\{\"name\": \"Asha\", \"age\": 3, \"tags\": [\"a\"], \"born\": \"2026-01-02\", \"pay\": \"1.50 USD\", \"extra\": \{\"z\": [1]\}, \"other\": 1\}")
+try_user("\{\"name\": \"B\", \"tags\": []\}")
+try_user("\{\"name\": 5, \"tags\": []\}")
+try_user("\{\"tags\": []\}")
+try_user("\{\"name\": \"B\", \"tags\": [\"x\", null]\}")
+try_user("\{\"name\": \"B\", \"tags\": [], \"age\": 1.5\}")
+try_user("\{\"name\": \"B\", \"tags\": [], \"born\": \"2026-02-30\"\}")
+try_user("\{\"name\": \"B\", \"tags\": [], \"pay\": \"1.555 USD\"\}")
+try_user("[1]")
+try_user("nope")
+s := Box(2.0, Box(1.5, Dot))
+say to_json(s)
+say (from_json(Shape, to_json(s)) else e => Dot) == s
+say from_json(Shape, "\"Tri\"") else e => (if e.contains("Tri") then Dot else s)
+say from_json(List<Int>, "[1, 2]") else e => []
+say from_json(Map<Text, List<Bool>>, "\{\"a\": [true]\}") else e => {}`, ['User(name: "Asha", age: 3, tags: ["a"], born: 2026-01-02, pay: 1.50 USD, extra: {"z":[1]})', 'User(name: "B", age: nothing, tags: [], born: nothing, pay: nothing, extra: nothing)', ...['name should be a text, but it is a number', 'name should be there, but it is missing', 'tags[1] should be a text, but it is null', 'age should be a whole number, but it is a number', 'born should be a date like 2026-12-24, but it is \\"2026-02-30\\"', 'pay should be money like \\"12.50 USD\\", but it is \\"1.555 USD\\"', 'This JSON should be an object, but it is a list', 'This text is not valid JSON'].map(m => `User(name: "${m}", age: nothing, tags: [], born: nothing, pay: nothing, extra: nothing)`), '{"kind":"Box","w":2,"inner":{"kind":"Box","w":1.5,"inner":"Dot"}}', 'true', 'Dot', '[1, 2]', '{"a": [true]}']);
+prints('html is safe by itself', String.raw`name := "<script>alert('x')</script> & \"q\""
+say html "<p title=\"{name}\">{name}</p>"
+items := ["a<b", "c"].map(x => html "<li>{x}</li>")
+say html "<ul>{items}</ul>{nothing}"
+loop u in ["https://a.b/?x=1&y=2", "/ok", "javascript:alert(1)", " java\nscript:alert(1)", "JaVaScRiPt:1", "data:text/html,x", "page.html", "mailto:a@b.c"]
+  say html "<a href=\"{u}\">x</a>"
+say html_response(html "<h1>{1 + 1}</h1>").body.replace("\n", "|")`, ['<p title="&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; &quot;q&quot;">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; &quot;q&quot;</p>', '<ul><li>a&lt;b</li><li>c</li></ul>', '<a href="https://a.b/?x=1&amp;y=2">x</a>', '<a href="/ok">x</a>', '<a href="#blocked">x</a>', '<a href="#blocked">x</a>', '<a href="#blocked">x</a>', '<a href="#blocked">x</a>', '<a href="page.html">x</a>', '<a href="mailto:a@b.c">x</a>', '<!doctype html>|<h1>2</h1>']);
+prints('sql texts keep values apart', 'x := "a\'; drop table users; --"\nq := sql "select * from t where a = {x}"\nsay q\nsay sql "{q} and b in ({[1, 2]}) limit {3}"\nsay sql "select 1 where a in ({[1].keep(y => y > 5)})"', ['select * from t where a = ?', 'select * from t where a = ? and b in (?, ?) limit ?', 'select 1 where a in (select cast(null as bigint) where 1 = 0)']);
+prints('patterns', String.raw`say "a1b22c333".find_all("[0-9]+")
+say "2026-12-24".capture("(\\d+)-(\\d+)(x)?")
+say "x".capture("y") is nothing
+say "Asha@Example.com".matches("^[^@\\s]+@[^@\\s]+$")
+say "a  b   c".replace_pattern(" +", "-")
+say "👍x👍".find_all("👍")
+say "नमस्ते दुनिया".find_all("\\p\{L\}")
+say "abc".find_all("")`, ['["1", "22", "333"]', '["2026-12", "2026", "12", ""]', 'true', 'true', 'a-b-c', '["👍", "👍"]', '["न", "म", "स", "त", "द", "न", "य"]', '["", "", "", ""]']);
+prints('secrets and encodings', 'say sha256("abc")\nsay hmac_sha256("key", "The quick brown fox jumps over the lazy dog")\nsay hmac_sha256("k".repeat(100), "x").length()\nsay to_base64("héllo") + " " + (from_base64("aMOpbGxv") else "?")\nsay from_base64("*") is nothing\nsay from_base64("/w==") is nothing\nsay url_encode("a b&ü/!") + " " + url_decode("a%20b%zz")\nsay random_token().length()\nsay uuid().matches("^[0-9a-f-]\\{36\\}$")\nsay same_secret("a", "b")', ['ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8', '64', 'aMOpbGxv héllo', 'true', 'true', 'a%20b%26%C3%BC%2F%21 a b%zz', '64', 'true', 'false']);
+prints('times', 'say iso_time(0)\nsay iso_time(1798081234567)\nsay parse_time("1970-01-01T05:30:00+05:30")\nsay parse_time("2026-12-24 08:00:34.5678Z")\nsay parse_time("2026-12-24T25:00:00Z") is nothing\nsay iso_time(-1)', ['1970-01-01T00:00:00.000Z', '2026-12-24T03:00:34.567Z', '0', '1798099234567', 'true', '1969-12-31T23:59:59.999Z']);
+prints('csv', String.raw`rows := parse_csv("a,\"b,\"\"c\"\r\n1,\n\"x\ny\",z")
+say rows
+say to_csv(rows).replace("\n", "|")
+say parse_csv(to_csv(rows)) == rows
+say parse_csv("a;b", ";")`, ['[["a", "b,\\"c"], ["1", ""], ["x\\ny", "z"]]', 'a,"b,""c"|1,|"x|y",z|', 'true', '[["a", "b"]]']);
+prints('small helpers', 'say 2.5.fixed(0) + " " + 1.005.fixed(2) + " " + 3.fixed(2) + " " + (-0.004).fixed(2) + " " + 1234.5678.fixed(1) + " " + 9.99.fixed(1)\nsay "héllo".index_of("l")\nsay "a".index_of("z") is nothing\nxs := [1, 2, 3, 4, 5]\nsay xs.take(2) + xs.drop(4)\nsay xs.chunk(2)\nsay xs.chunk(2).flatten() == xs\nsay xs.count(x => x > 2)\nsay xs.zip(["a", "b"])\nloop p in {"k": 1}.pairs()\n  say p.first + text(p.second)\nsay parse_form("a=1+2&b=%26&c")\nsay cookie(Request("GET", "/", {}, "", {"cookie": "a=1; id=x=y"}), "id")', ['3 1.01 3.00 0.00 1234.6 10.0', '2', 'true', '[1, 2, 5]', '[[1, 2], [3, 4], [5]]', 'true', '3', '[Pair(first: 1, second: "a"), Pair(first: 2, second: "b")]', 'k1', '{"a": "1 2", "b": "&", "c": ""}', 'x=y']);
+for (const [n, s, c] of [['quotes around an sql value', 'x := "a"\nsay sql "select \'{x}\'"', 'M191'], ['a list of lists in sql', 'say sql "a {[[1]]}"', 'M192'], ['plain text as a query', 'db := connect("sqlite::memory:") else e => connect("x") else e2 => connect("y")', 'M162'], ['a value in a script', 'x := 1\nsay html "<script>a({x})</script>"', 'M193'], ['an unquoted attribute', 'x := 1\nsay html "<p id={x}>"', 'M193'], ['a value in onclick', 'x := 1\nsay html "<p onclick=\\"f({x})\\">"', 'M193'], ['json into a fact', 'fact F\n  a: Int\nf := from_json(F, "") else e => F("1", 1)', 'M190'], ['a type as a value', 'x := from_json("a", "b") else e => 1', 'M194'],
+  ['a query made of text', 'fun f(db: Database, x: Text) -> Int!\n  give try db.run("delete from t where a = " + x)', 'M161'], ['reading a list column', 'type T\n  a: List<Int>\nfun f(db: Database) -> List<T>!\n  give try db.all(T, sql "select 1")', 'M190'], ['a decision that reads a database', 'fact F\n  w: Text\ndecide d(f: F) -> a | b\n  affects f.w\n  a when random_token() == "x"\n    because "x"\n  b otherwise\n    because "y"\n  repair\n    when a or b becomes a or b\n      notify f.w, "z"', 'M212']]) rejects(n, s, c);
+test('the engine itself: files and commands', () => assert.deepEqual(native(String.raw`fun go() -> Nothing!
+  try make_folder("d/e")
+  try write_file("d/e/a.txt", "one\n")
+  try append_file("d/e/a.txt", "two")
+  say try read_file("d/e/a.txt")
+  say try list_files("d")
+  say is_folder("d")
+  r := try run_command("sort", ["-r"], "b\na\nc\n")
+  say r
+  say (try run_command("sh", ["-c", "echo hi >&2; exit 3"])).code
+  say (try run_command("echo", ["$HOME; rm -rf /", "a b"])).output
+  big := try run_command("cat", [], "x".repeat(3000000))
+  say big.output.length()
+  try delete_file("d/e/a.txt")
+  try delete_file("d/e")
+go() else e => warn(e)
+run_command("no-such-program", []) else e => CommandResult(1, e, "")
+say (run_command("no-such-program", []) else e => CommandResult(1, e, "")).output
+delete_file("d/none") else e => warn(e)`.replace('\nrun_command("no-such-program", []) else e => CommandResult(1, e, "")\n', '\n')), ['one', 'two', '["e"]', 'true', 'CommandResult(code: 0, output: "c\\nb\\na\\n", errors: "")', '3', '$HOME; rm -rf / a b', '', '3000000', 'Cannot run no-such-program: there is no such program', '! Cannot delete d/none: it does not exist']));
+test('passwords', () => assert.deepEqual(native('h := hash_password("s3cret")\nsay h.starts_with("pbkdf2-sha256$600000$")\nsay check_password("s3cret", h)\nsay check_password("S3cret", h)\nsay check_password("x", "junk")\nsay hash_password("s3cret") == h'), ['true', 'true', 'false', 'false', 'false']));
+test('the formatter', () => assert.equal(format('fun   f<T>( a:Int,b :  List<Int?> =[] )->Int!   #  note\r\n    # deep\n    x:=[1,2,\n  3, # c\n         ]\n\n\n\n    if a<b and -a>- b\n          give  a -b\n    # after if\n    give   f( - 1 )+2*3\n# top\nsay f( 1 )\n      .max(  2 )\nsay {"a" :1 , "b":{"c":2}}\nsay 5   USD\n\n'), 'fun f<T>(a: Int, b: List<Int?> = []) -> Int!  #  note\n  # deep\n  x := [1, 2,\n    3,  # c\n  ]\n\n  if a < b and -a > -b\n    give a - b\n  # after if\n  give f(-1) + 2 * 3\n# top\nsay f(1)\n  .max(2)\nsay {"a": 1, "b": {"c": 2}}\nsay 5 USD\n'));
+
+// ---- databases: the same program must behave the same on SQLite and on PostgreSQL ----
+const DB = readFileSync(new URL('./database.mdr', import.meta.url), 'utf8'), WANT = readFileSync(new URL('./database.txt', import.meta.url), 'utf8').split('\n').slice(0, -1);
+for (const [name, url] of [['SQLite', 'sqlite::memory:'], ...(process.env.MENDRA_TEST_POSTGRES ? [['PostgreSQL', process.env.MENDRA_TEST_POSTGRES]] : [])]) for (const stress of ['', '500']) test(`database: ${name}${stress && ', cleaning memory all the time'}`, () => assert.deepEqual(native(DB, {}, 'run', { DATABASE_URL: url, MENDRA_GC_STRESS: stress }).map(l => l.replace(/^(! The database said:).*/, '$1')), WANT));
+
+for (const f of readdirSync(new URL('../examples', import.meta.url))) test('example ' + f, () => { const p = new URL('../examples/' + f, import.meta.url), b = compile(f, x => { try { return readFileSync(new URL('../examples/' + x, import.meta.url), 'utf8'); } catch { return null; } }); assert.deepEqual(b.errors, []); const r = spawnSync(MENDRA, ['test', p.pathname], { encoding: 'utf8', cwd: dir }); assert.equal(r.status, 0, r.stdout + r.stderr); if (!f.includes('refund_desk')) for (const t of runTests(b, { today: () => '2026-12-24' })) assert.ok(t.ok, t.error); });
 test('random text never crashes the checker', () => { // fuzz: any input gives either a program or clear mistakes
   const base = readFileSync(new URL('../examples/insurance.mdr', import.meta.url), 'utf8') + readFileSync(new URL('../examples/tour.mdr', import.meta.url), 'utf8').replace(/^let|^say/gm, x => x); let seed = 7; const rnd = n => (seed = (seed * 48271) % 2147483647) % n; const bits = base.split(/(\s+|\W)/);
   for (let i = 0; i < (+process.env.FUZZ || 3000); i++) { const b = [...bits]; for (let j = 0; j < 1 + rnd(4); j++) { const at = rnd(b.length), k = rnd(3); if (k === 0) b.splice(at, 1 + rnd(3)); else if (k === 1) b[at] = bits[rnd(bits.length)]; else b.splice(at, 0, bits[rnd(bits.length)]); } const s = b.join(''); let r; try { r = build(s); } catch (e) { assert.fail(`${e.stack}\n---\n${s.slice(0, 0)}`); } if (r.program) (0, eval)(emitJs(r.program)); }

@@ -5,7 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
-const Type T_Request = { "Request", 5, (const char *const[]){ "method", "path", "query", "body", "headers" }, 0 }, T_Response = { "Response", 4, (const char *const[]){ "status", "body", "kind", "headers" }, 0 }, T_Instruction = { "Instruction", 6, (const char *const[]){ "id", "kind", "party", "amount", "note", "about" }, 0 };
+const Type T_Request = { "Request", 5, (const char *const[]){ "method", "path", "query", "body", "headers" }, 0 }, T_Response = { "Response", 4, (const char *const[]){ "status", "body", "kind", "headers" }, 0 }, T_Instruction = { "Instruction", 6, (const char *const[]){ "id", "kind", "party", "amount", "note", "about" }, 0 }, T_CommandResult = { "CommandResult", 3, (const char *const[]){ "code", "output", "errors" }, 0 }, T_Pair = { "Pair", 2, (const char *const[]){ "first", "second" }, 0 };
 void co_finish(void); static int which = -1; static const char *ledger;
 int rt_testing(void) { return which >= 0; }
 static void go(void) { store_reset(); rt_prog->init(); store_load(); rt_prog->main(); if (which >= 0) { rt_prog->tests[which](); } co_finish(); out_flush(); }

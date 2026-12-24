@@ -10,7 +10,7 @@ fun version_of(name: Text) -> Text!
   give found.text() else "unknown"
 
 names := ["react", "vue", "typescript"]
-jobs := names.map(name => start version_of(name))   # all of them start now
+jobs := names.map(name => start version_of(name))  # all of them start now
 loop i from 0 to names.length() - 1
   version := wait jobs[i] else problem => problem
   say "{names[i]}: {version}"

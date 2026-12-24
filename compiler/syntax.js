@@ -16,18 +16,18 @@ export const places = c => ZERO.has(c) ? 0 : THREE.has(c) ? 3 : 2;
 const OPS = [':=', '=>', '->', '==', '!=', '<=', '>=', '+=', '-=', '//', '(', ')', '[', ']', '{', '}', ',', ':', '.', '+', '-', '*', '/', '%', '<', '>', '=', '?', '!', '|'];
 const ID = /[\p{L}_][\p{L}\p{M}\p{N}_]*/uy;
 
-export function lex(src, base = { line: 1, col: 1 }, inline = false) {
+export function lex(src, base = { line: 1, col: 1 }, inline = false, notes = null) {
   const toks = []; const indents = [0];
   let i = 0, line = base.line, lineStart = 1 - base.col, depth = 0, fresh = !inline;
   const at = (p = i) => ({ line, col: p - lineStart + 1, file: base.file });
-  const push = (k, v, p, extra) => toks.push({ k, v, ...at(p), ...extra });
+  const push = (k, v, p, extra) => toks.push({ k, v, o: p, ...at(p), ...extra });
   const match = re => { re.lastIndex = i; return re.exec(src); };
   while (i < src.length) {
     if (fresh && depth === 0) {
       const ws = match(/[ \t]*/y)[0], next = src[i + ws.length];
       if (next === undefined) { i += ws.length; break; }
       if (next === '\n' || next === '\r' || next === '#') {
-        while (i < src.length && src[i] !== '\n') i++;
+        const p = i + ws.length; if (next === '#') notes?.set(line, src.slice(p).split('\n', 1)[0]); while (i < src.length && src[i] !== '\n') i++;
         i++; line++; lineStart = i; continue;
       }
       if (ws.includes('\t')) throw new MendraError('M001', 'Tabs cannot be used for indentation', at(), 'Use two spaces for each level.');
@@ -43,7 +43,7 @@ export function lex(src, base = { line: 1, col: 1 }, inline = false) {
     const c = src[i];
     if (c === '\n') { if (depth === 0) push('nl', '', i); i++; line++; lineStart = i; fresh = true; if (depth) fresh = false; continue; }
     if (c === ' ' || c === '\t' || c === '\r') { i++; continue; }
-    if (c === '#') { while (i < src.length && src[i] !== '\n') i++; continue; }
+    if (c === '#') { notes?.set(line, src.slice(i).split('\n', 1)[0]); while (i < src.length && src[i] !== '\n') i++; continue; }
     if (c === '"') { i = lexString(); continue; }
     let m;
     if (/[0-9]/.test(c)) {
@@ -80,17 +80,17 @@ export function lex(src, base = { line: 1, col: 1 }, inline = false) {
       if (ch === undefined || ch === '\n') throw new MendraError('M007', 'This text never ends', start, 'Add a closing double quote.');
       if (ch === '"') break;
       if (ch === '\\') {
-        const e = src[p + 1], map = { n: '\n', t: '\t', '"': '"', '\\': '\\', '{': '{', '}': '}' };
-        if (!(e in map)) throw new MendraError('M008', `Unknown escape \\${e}`, at(p), 'Use \\n, \\t, \\", \\\\, \\{ or \\}.');
+        const e = src[p + 1], map = { n: '\n', t: '\t', r: '\r', '"': '"', '\\': '\\', '{': '{', '}': '}' };
+        if (!(e in map)) throw new MendraError('M008', `Unknown escape \\${e}`, at(p), 'Use \\n, \\r, \\t, \\", \\\\, \\{ or \\}.');
         buf += map[e]; p += 2; continue;
       }
       if (ch === '{') {
-        let d = 1, q = p + 1, inStr = false;
-        for (; d; q++) {
-          const x = src[q];
-          if (x === undefined || x === '\n') throw new MendraError('M009', 'The { in this text is never closed', at(p), 'Write \\{ if you want a real brace.');
-          if (inStr) { if (x === '\\') q++; else if (x === '"') inStr = false; }
-          else if (x === '"') inStr = true; else if (x === '{') d++; else if (x === '}') d--;
+        let q = p + 1; const open = ['{']; // a stack, because a text in here can hold { } and texts of its own
+        for (; open.length; q++) {
+          const x = src[q], top = open.at(-1);
+          if (x === undefined || x === '\n' || open.length > 400) throw new MendraError('M009', 'The { in this text is never closed', at(p), 'Write \\{ if you want a real brace.');
+          if (top === '"') { if (x === '\\') q++; else if (x === '"') open.pop(); else if (x === '{') open.push('{'); }
+          else if (x === '"' || x === '{') open.push(x); else if (x === '}') open.pop();
         }
         const code = src.slice(p + 1, q - 1);
         if (!code.trim()) throw new MendraError('M010', 'There is nothing between { and }', at(p));
@@ -99,12 +99,12 @@ export function lex(src, base = { line: 1, col: 1 }, inline = false) {
       buf += ch; p++;
     }
     parts.push(buf);
-    toks.push({ k: 'str', v: '', parts, ...at(p0) });
+    toks.push({ k: 'str', v: '', o: p0, parts, ...at(p0) });
     return p + 1;
   }
 }
 
-const KEYWORDS = new Set('fun give loop from if else then in while start wait match type choice fact decide use share extern pure test expect say fail try correct because stop skip and or not is to true false nothing old with otherwise repair affects becomes when'.split(' '));
+export const KEYWORDS = new Set('fun give loop from if else then in while start wait match type choice fact decide use share extern pure test expect say fail try correct because stop skip and or not is to true false nothing old with otherwise repair affects becomes when'.split(' '));
 const show = t => t.k === 'eof' ? 'the end of the file' : t.k === 'nl' ? 'the end of the line' : t.k === 'indent' ? 'an indented block' : t.k === 'dedent' ? 'the end of the block' : t.k === 'str' ? 'a text' : `"${t.v}"`;
 
 export function parse(src, file) { return new Parser(lex(src, { line: 1, col: 1, file }), file).program(); }
@@ -329,10 +329,10 @@ class Parser {
       }
       if (this.eat('if')) { const c = this.expr(); this.need('then'); const a = this.expr1(); this.need('else'); return this.node('cond', at, { c, a, b: this.expr() }); }
       let e = this.expr1();
-      while (this.is('else')) {
+      if (this.is('else')) {
         const a = this.cur; this.p++; let err = null;
         if (this.cur.k === 'id' && !KEYWORDS.has(this.cur.v) && this.isAt(1, '=>')) { err = this.lower('a name').v; this.p++; }
-        e = this.node('else', a, { a: e, err, b: this.cur.k === 'id' && this.cur.v === 'if' ? this.expr() : this.expr1() });
+        e = this.node('else', a, { a: e, err, b: this.expr() });
       }
       return e;
     } finally { this.depth--; }
@@ -369,10 +369,11 @@ class Parser {
       return this.postfix();
     } finally { this.depth--; }
   }
-  args() {
+  args(typed) { // typed: the first value may be a type, as in db.all(User, ...)
     this.need('('); const args = [];
     while (!this.is(')')) {
       let name = null; const at = this.cur;
+      if (typed && !args.length && at.k === 'id' && /^\p{Lu}/u.test(at.v)) { args.push({ name, value: this.node('typearg', at, { t: this.typeRef() }), line: at.line, col: at.col }); if (!this.eat(',')) break; continue; }
       if (this.cur.k === 'id' && this.isAt(1, ':')) { name = this.cur.v; this.p += 2; }
       args.push({ name, value: this.expr(), line: at.line, col: at.col }); if (!this.eat(',')) break;
     }
@@ -383,7 +384,7 @@ class Parser {
     for (;;) {
       const at = this.cur;
       if (this.eat('.')) { const n = this.cur; if (n.k !== 'id') this.err('I expected a field or function name after the dot'); this.p++; e = this.node('field', n, { a: e, name: n.v }); }
-      else if (this.is('(')) e = this.node('call', at, { f: e, args: this.args() });
+      else if (this.is('(')) e = this.node('call', at, { f: e, args: this.args((e.k === 'name' && e.name === 'from_json') || (e.k === 'field' && ['all', 'one'].includes(e.name))) });
       else if (this.eat('[')) { const i = this.expr(); this.need(']'); e = this.node('index', at, { a: e, i }); }
       else if (this.eat('with')) e = this.node('with', at, { a: e, args: this.args() });
       else return e;
@@ -392,6 +393,7 @@ class Parser {
   primary() {
     const c = this.cur; this.p++;
     if (c.k === 'int' || c.k === 'float' || c.k === 'date' || c.k === 'money') return this.node('lit', c, { t: c.k, v: c.v });
+    if (c.k === 'id' && (c.v === 'sql' || c.v === 'html') && this.cur.k === 'str') { const x = this.primary(); return { ...x, k: 'tagged', tag: c.v, line: c.line, col: c.col }; }
     if (c.k === 'str') return this.node('str', c, {
       parts: c.parts.map(p => {
         if (typeof p === 'string') return p;

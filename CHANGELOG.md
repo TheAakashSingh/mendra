@@ -1,5 +1,21 @@
 # Changes
 
+## 0.3.0 - 2026-12-24
+
+- Databases: PostgreSQL and SQLite are built in, with typed rows, transactions and shared connections. `sql "..."` keeps values out of the query.
+- `html "..."` makes values safe in web pages.
+- `from_json(Type, text)` reads JSON straight into your own types.
+- New library: passwords, tokens, signatures, forms, cookies, patterns, CSV, base64, time, files, folders and running other programs.
+- `mendra format` tidies a file.
+- A version for ARM Linux.
+- `examples/refund_desk.mdr`, a complete web app.
+- `a else e => b else c` now means "if b fails too, use c".
+- `\r` can be written in a text.
+- Fixed: a text inside a text inside a text could be cut off with "This text never ends".
+- Fixed: one mistake in a line that makes a name could cause many false ones after it.
+
+Ledgers made by 0.1 and 0.2 still work.
+
 ## 0.2.0 - 2026-12-24
 
 - Programs are now real machine code. Node is no longer needed to run anything.

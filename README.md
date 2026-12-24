@@ -32,16 +32,16 @@ Later, one line fixes the past: `correct policy.ends to 2026-12-31 because "The 
 
 ## Start
 
-Copy `bin/mendra` (Linux, 64-bit Intel or AMD) to a folder on your path. It is one 5 MB file and needs nothing else.
+Mendra is one 9 MB file for Linux, on Intel, AMD or ARM processors. It needs nothing else.
 
 ```
-sudo cp bin/mendra /usr/local/bin/
+sh install.sh bin        # puts the right one in ~/.local/bin
 mendra new hello
 cd hello
 mendra run main.mdr
 ```
 
-On Windows, use it inside WSL. On a Mac or on ARM, run `sh build.sh` to make it from source; that is not tested yet.
+On Windows, use it inside WSL. There is no Mac version yet.
 
 | Command | What it does |
 | --- | --- |
@@ -50,11 +50,25 @@ On Windows, use it inside WSL. On a Mac or on ARM, run `sh build.sh` to make it 
 | `mendra test app.mdr` | Runs its tests |
 | `mendra check app.mdr` | Finds mistakes without running |
 | `mendra run app.mdr --ledger data.jsonl` | Keeps facts, decisions and repairs in a file |
+| `mendra format app.mdr` | Tidies the spacing, the same way for everybody |
 | `mendra questions app.mdr` | Lists edge cases to confirm with a person |
 | `mendra history data.jsonl` | Verifies a ledger and shows what happened |
 | `mendra add github.com/name/package` | Uses a package. Also `remove`, `install`, `update`, `packages` |
 
-Learn the language in [docs/language.md](docs/language.md), repair in [docs/repair.md](docs/repair.md) and packages in [docs/packages.md](docs/packages.md). For VS Code, copy `editors/vscode` to `~/.vscode/extensions/mendra`: it shows mistakes as you type and completes names.
+Learn the [language](docs/language.md), [repair](docs/repair.md), [databases](docs/database.md), the [library](docs/library.md) and [packages](docs/packages.md). For VS Code, copy `editors/vscode` to `~/.vscode/extensions/mendra`: it shows mistakes as you type, completes names and tidies the file.
+
+## A database without a driver
+
+```
+type User
+  name: Text
+  email: Text?
+
+db := try connect(env("DATABASE_URL") else "sqlite:app.db")
+found := try db.all(User, sql "select name, email from users where name = {name}")
+```
+
+PostgreSQL and SQLite are built in. A value inside `sql "..."` never becomes part of the query, so SQL injection cannot happen by accident. `html "..."` does the same for web pages. `examples/refund_desk.mdr` is a whole web app in about 170 lines: sign-in, forms, database and repairable decisions.
 
 ## Many things at once
 
@@ -69,17 +83,19 @@ loop job in jobs
 
 ## How it works
 
-The compiler checks the program and writes C. `mendra run` turns that into machine code in memory with a built-in copy of TinyCC. `mendra build` uses your C compiler with full optimisation. The engine in `native/` has its own garbage collector, tasks, HTTPS client and web server. The compiler itself is written in JavaScript and runs inside the `mendra` file on a small built-in engine; Node is only needed to build or test Mendra itself.
+The compiler checks the program and writes C. `mendra run` turns that into machine code in memory with a built-in copy of TinyCC. `mendra build` uses your C compiler with full optimisation. The engine in `native/` has its own garbage collector, tasks, HTTPS client, web server and PostgreSQL client, and SQLite is included. The compiler itself is written in JavaScript and runs inside the `mendra` file on a small built-in engine; Node is only needed to build or test Mendra itself.
 
-`node --test` runs every test program both natively and in the browser engine. `node test/differential.mjs 1000 1` compares the two on random programs.
+`node --test test/*.test.js` runs every test program both natively and in the browser engine. `node test/differential.mjs 1000 1` compares the two on random programs. Set `MENDRA_TEST_POSTGRES` to an address to include PostgreSQL.
 
-## What 0.2 cannot do yet
+## What 0.3 cannot do yet
 
 - Tasks share one processor core. They are for waiting on many things, not for heavy calculation in parallel.
-- There is no public list of packages to search, and no database library yet.
-- Tested only on 64-bit Linux.
+- There is no public list of packages to search.
+- There is no type for raw bytes, so images and other binary files cannot be handled yet.
+- No interfaces or traits: a function can work for any type, but cannot ask what that type can do.
+- Linux only. The ARM version was tested in an emulator, not on a real ARM computer.
 - Native functions called with `extern` are trusted, not checked, and can only take numbers, text and true/false.
 - Syntax may still change before 1.0. Nobody outside its makers has reviewed its security yet.
 - Pay, recover and notify are **instructions**. Mendra records them; your code must carry them out and call `mark_done`.
 
-Licensed under Apache 2.0. The `mendra` file also contains TinyCC (LGPL 2.1), QuickJS-ng (MIT) and Mbed TLS (Apache 2.0); see NOTICE.
+Licensed under Apache 2.0. The `mendra` file also contains TinyCC (LGPL 2.1), QuickJS-ng (MIT), Mbed TLS (Apache 2.0) and SQLite (public domain); see NOTICE.

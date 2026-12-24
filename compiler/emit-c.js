@@ -67,7 +67,7 @@ export function emitC(built, { hash, sources = false }) {
       case 'rescue': { const other = b ? b[1] : `u_${++uid}`; const x = lift([], () => val(a)), y = lift([other], () => val(c)); return `({ V x_ = ${x}; V y_ = ${y}; rt_rescue(x_, y_); })`; }
       case 'lam': return lift(a.map(y => y[1]), () => val(b)); case 'old': { const s = `o${++uid}`; return `({ int ${s} = rt_old_on(); V r_ = ${val(a)}; rt_old_off(${s}); r_; })`; }
       case 'call': return seq(b, l => `f${a[1]}_${id(a[2])}(${l.join(', ')})`); case 'callv': return seq([a, ...b], ([f, ...l]) => `({ V f_ = ${f}; ((V (*)(${['V', ...l.map(() => 'V')].join(', ')}))((Fn *)P(f_))->f)(${['f_', ...l].join(', ')}); })`); case 'std': return seq(b, l => `s_${a}(${l.join(', ')})`);
-      case 'r': { const args = x.slice(2), vs = args.filter(y => y[0] !== 'pos'); return seq(vs, l => { let i = 0; return `rt_${a}(${args.map(y => y[0] === 'pos' ? y[1] : l[i++]).join(', ')})`; }); }
+      case 'r': if (b?.[0] === 'many') return seq(b[1], l => `rt_${a}(${l.length}, ${arr(l)})`); { const args = x.slice(2), vs = args.filter(y => y[0] !== 'pos'); return seq(vs, l => { let i = 0; return `rt_${a}(${args.map(y => y[0] === 'pos' ? y[1] : l[i++]).join(', ')})`; }); }
       case 'start': { const [kind, f, args] = a; if (kind === 'call') return args.length ? seq(args, l => `rt_start(f${f[1]}_${id(f[2])}, ${l.length}, ${arr(l)})`) : `rt_start(f${f[1]}_${id(f[2])}, 0, 0)`; if (kind === 'std') return args.length ? seq(args, l => `rt_start(s_${f}, ${l.length}, ${arr(l)})`) : `rt_start(s_${f}, 0, 0)`; return seq([f, ...args], l => `({ V f_ = ${l[0]}; rt_start(((Fn *)P(f_))->f, ${l.length}, ${arr(['f_', ...l.slice(1)])}); })`); }
       case 'fact': return seq([b, ...d], ([i, ...l]) => `rt_fact(${q(a)}, ${i}, ${c.length}, (const char *const[]){ ${c.map(q).join(', ')} }, ${arr(l)}, ${x[5][1]})`);
     } throw new Error('unknown ' + k);
@@ -90,7 +90,8 @@ export function emitC(built, { hash, sources = false }) {
 
   const facts = [], decisions = [], mains = [], tests = [], data = [], H = ['h', 'X_decided_on'], H4 = [...H, 'X_wrong_since', 'X_corrected_on'];
   for (const f of p.facts) { data.push(`static const char *const FF${facts.length}[] = { ${f.fields.flat().map(q).join(', ')} };`); facts.push(`rt_factType(${q(f.name)}, ${f.fields.length}, FF${facts.length});`); }
-  p.types.forEach((t, i) => { if (t.std) data.push(`extern const Type T_${t.name};\n#define T${i} T_${t.name}`); else { if (t.fields.length) data.push(`static const char *const TF${i}[] = { ${t.fields.map(q).join(', ')} };`); data.push(`static const Type T${i} = { ${q(t.name)}, ${t.fields.length}, ${t.fields.length ? 'TF' + i : '0'}, ${t.choice ? 1 : 0} };`); } });
+  p.types.forEach((t, i) => { if (t.std) data.push(`extern const Type T_${t.name};\n#define T${i} T_${t.name}`); else { if (t.fields.length) data.push(`static const char *const TF${i}[] = { ${t.fields.map(q).join(', ')} };`); data.push(`${t.specs?.length ? `static const char *const TS${i}[] = { ${t.specs.map(q).join(', ')} };\n` : ''}static const Type T${i} = { ${q(t.name)}, ${t.fields.length}, ${t.fields.length ? 'TF' + i : '0'}, ${t.choice ? 1 : 0}, ${t.specs?.length ? 'TS' + i : '0'} };`); } });
+  data.push(`static const Type *const TT[] = { ${p.types.map((_, i) => '&T' + i).join(', ')} };`);
   const CT = { Int: 'long long', Float: 'double', Bool: 'int', Text: 'const char *', Nothing: 'void' }, natives = new Set(); let mainN = 0;
   for (const i of p.items) {
     if (i.k === 'fun') { const ps = i.params.map(x => x[1]), n = `f${i.mod}_${id(i.name)}`; plan(i.body); protos.push(decl(n, ps) + ';'); top.push(whole(ps, () => `${decl(n, ps)} {\n${B(i.body)}\nreturn NIL; }`)); }
@@ -108,5 +109,5 @@ export function emitC(built, { hash, sources = false }) {
     `static void init(void) { rt_roots(K, ${consts.size + 1}); rt_roots(G, ${globals.size + 1}); for (int i = 0; i < ${globals.size}; i++) G[i] = UNSET;`, ...ks, ...facts, ...decisions, '}', 'static void run(void) {', ...mains, '}',
     `static const char *const files[] = { ${files.map(q).join(', ')} };`, sources ? `static const char *const srcs[] = { ${files.map(f => q(built.sources[f])).join(', ')} };` : '',
     tests.length ? `static void (*const tests[])(void) = { ${tests.join(', ')} };\nstatic const char *const names[] = { ${built.tests.map(t => q(t.name)).join(', ')} };` : '',
-    `const Program mendra_program = { files, ${sources ? 'srcs' : '0'}, ${files.length}, init, run, ${tests.length ? 'tests, names' : '0, 0'}, ${tests.length} };`, ''].join('\n');
+    `const Program mendra_program = { files, ${sources ? 'srcs' : '0'}, ${files.length}, init, run, ${tests.length ? 'tests, names' : '0, 0'}, ${tests.length}, TT };`, ''].join('\n');
 }

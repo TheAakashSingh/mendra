@@ -1,14 +1,17 @@
 // The mendra command. native/mendra-main.c runs this, then runs or links the program it makes.
 import { compile } from './compile.js';
+import { MendraError } from './syntax.js';
 import { emitC } from './emit-c.js';
 import { Packages, newPkg } from './packages.js';
-const VERSION = '0.2.0';
+import { format } from './format.js';
+const VERSION = '0.3.0';
 const HELP = `Mendra ${VERSION}
 
   mendra run app.mdr [--ledger data.jsonl] [words]   run a program
   mendra test app.mdr                                run its tests
   mendra check app.mdr                               find mistakes without running
   mendra build app.mdr [-o app]                      make a program that runs on its own
+  mendra format app.mdr [--check]                    tidy the spacing; --check only tells
   mendra questions app.mdr                           list the edge cases to confirm with a person
   mendra history data.jsonl                          verify a ledger and show what happened
 
@@ -37,6 +40,12 @@ globalThis.main = (host, argv) => {
       case 'run': { const i = rest.indexOf('--ledger'); let ledger = null; if (i >= 0) { ledger = rest[i + 1]; if (!ledger) die('--ledger needs a file name', 2); rest.splice(i, 2); } const b = good(rest[0]); return { do: 'run', c: emitC(b, { hash: hash(b), sources: true }), links: b.links, natives: b.externs.map(e => e.native), args: rest.slice(1), ledger }; }
       case 'test': { const b = good(rest[0]); return { do: 'test', c: emitC(b, { hash: hash(b), sources: true }), links: b.links, natives: b.externs.map(e => e.native), args: [], ledger: null }; }
       case 'check': { const b = good(rest[0]); say(`${rest[0]} is fine.${b.questions.length ? ` It has ${plural(b.questions.length, 'edge case')} to confirm: mendra questions ${rest[0]}` : ''}`); return 0; }
+      case 'format': {
+        const check = rest.includes('--check'), stdin = rest.includes('--stdin'), files = rest.filter(x => !x.startsWith('--')); if (stdin) { try { host.print(format(host.stdin())); return 0; } catch (e) { if (!(e instanceof MendraError)) throw e; die(show(e, {})); } }
+        if (!files.length) die('Which file? For example: mendra format app.mdr', 2); let n = 0, bad = 0;
+        for (const f of files) { if (host.kind(f) !== 'file') die(`I can't find ${f}`, 2); const s = host.read(f); let r; try { r = format(s); } catch (e) { if (!(e instanceof MendraError)) throw e; e.file = f; host.eprint(show(e, { [f]: s }) + '\n'); bad++; continue; } if (r !== s) { n++; say(check ? `${f} needs formatting` : `Tidied ${f}`); if (!check) host.write(f, r); } }
+        if (!n && !bad) say('Everything is tidy.'); return bad || (check && n) ? 1 : 0;
+      }
       case 'questions': { const b = good(rest[0]); say(b.questions.length ? b.questions.map((q, i) => `${i + 1}. ${q.decision}, line ${q.line}: ${q.text}`).join('\n') : 'There are no edge cases to confirm.'); return 0; }
       case 'build': { const o = rest.indexOf('-o'); let out = null; if (o >= 0) { out = rest[o + 1]; if (!out) die('-o needs a file name', 2); rest.splice(o, 2); } const b = good(rest[0]); out ??= rest[0].split('/').at(-1).replace(/\.mdr$/, ''); if (host.kind(out) === 'dir') die(`${out} is a folder. Choose another name with -o.`); if (host.realpath(out) !== null && host.realpath(out) === host.realpath(rest[0])) die('That would replace your source file. Choose another name with -o.'); return { do: 'build', c: emitC(b, { hash: hash(b) }), links: b.links, out }; }
       case 'history': if (host.kind(rest[0] ?? '') !== 'file') die('Which ledger file?', 2); return { do: 'history', file: rest[0] };

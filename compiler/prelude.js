@@ -21,6 +21,52 @@ type Instruction
   note: Text
   about: Text
 
+type CommandResult
+  code: Int
+  output: Text
+  errors: Text
+
+type Pair<A, B>
+  first: A
+  second: B
+
+pure extern fun from_json<T>(kind: T, source: Text) -> T!
+extern fun connect(url: Text) -> Database!
+extern fun Database_run(self: Database, query: Sql) -> Int!
+extern fun Database_script(self: Database, query: Sql) -> Nothing!
+extern fun Database_transaction<T>(self: Database, work: fn(Database) -> T!) -> T!
+extern fun Database_close(self: Database)
+pure extern fun unsafe_sql(source: Text) -> Sql
+pure extern fun unsafe_html(source: Text) -> Html
+pure extern fun join_html(parts: List<Html>) -> Html
+pure extern fun html_response(page: Html, status: Int = 200) -> Response
+pure extern fun json_response<T>(value: T, status: Int = 200) -> Response
+pure extern fun redirect(address: Text) -> Response
+pure extern fun parse_form(body: Text) -> Map<Text, Text>
+pure extern fun cookie(request: Request, name: Text) -> Text?
+extern fun hash_password(password: Text) -> Text
+pure extern fun check_password(password: Text, hashed: Text) -> Bool
+pure extern fun sha256(value: Text) -> Text
+pure extern fun hmac_sha256(key: Text, value: Text) -> Text
+pure extern fun same_secret(a: Text, b: Text) -> Bool
+extern fun random_token(bytes: Int = 32) -> Text
+extern fun uuid() -> Text
+pure extern fun to_base64(value: Text) -> Text
+pure extern fun from_base64(value: Text) -> Text?
+pure extern fun url_encode(value: Text) -> Text
+pure extern fun url_decode(value: Text) -> Text
+pure extern fun iso_time(milliseconds: Int) -> Text
+pure extern fun parse_time(value: Text) -> Int?
+pure extern fun parse_csv(source: Text, separator: Text = ",") -> List<List<Text>>
+pure extern fun to_csv(rows: List<List<Text>>, separator: Text = ",") -> Text
+extern fun append_file(path: Text, content: Text) -> Nothing!
+extern fun delete_file(path: Text) -> Nothing!
+extern fun make_folder(path: Text) -> Nothing!
+extern fun list_files(path: Text) -> List<Text>!
+extern fun is_folder(path: Text) -> Bool
+extern fun run_command(program: Text, arguments: List<Text>, input: Text = "") -> CommandResult!
+extern fun warn(message: Text)
+extern fun exit(code: Int)
 pure extern fun text<T>(value: T) -> Text
 pure extern fun int(source: Text) -> Int?
 pure extern fun float(source: Text) -> Float?
@@ -78,6 +124,19 @@ pure extern fun Text_lines(self: Text) -> List<Text>
 pure extern fun Text_repeat(self: Text, times: Int) -> Text
 pure extern fun Text_pad_left(self: Text, width: Int, fill: Text = " ") -> Text
 pure extern fun Text_pad_right(self: Text, width: Int, fill: Text = " ") -> Text
+pure extern fun Text_index_of(self: Text, part: Text) -> Int?
+pure extern fun Text_matches(self: Text, pattern: Text) -> Bool
+pure extern fun Text_find_all(self: Text, pattern: Text) -> List<Text>
+pure extern fun Text_capture(self: Text, pattern: Text) -> List<Text>?
+pure extern fun Text_replace_pattern(self: Text, pattern: Text, by: Text) -> Text
+pure extern fun Float_fixed(self: Float, places: Int) -> Text
+pure extern fun List_take<T>(self: List<T>, count: Int) -> List<T>
+pure extern fun List_drop<T>(self: List<T>, count: Int) -> List<T>
+pure extern fun List_count<T>(self: List<T>, check: fn(T) -> Bool) -> Int
+pure extern fun List_chunk<T>(self: List<T>, size: Int) -> List<List<T>>
+pure extern fun List_flatten<T>(self: List<List<T>>) -> List<T>
+pure extern fun List_zip<T, U>(self: List<T>, other: List<U>) -> List<Pair<T, U>>
+pure extern fun Map_pairs<K, V>(self: Map<K, V>) -> List<Pair<K, V>>
 pure extern fun List_length<T>(self: List<T>) -> Int
 pure extern fun List_is_empty<T>(self: List<T>) -> Bool
 pure extern fun List_first<T>(self: List<T>) -> T?

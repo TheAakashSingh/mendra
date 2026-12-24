@@ -3,7 +3,7 @@ import { compile, MendraError } from './compile.js';
 import { emitJs } from './emit-js.js';
 import { createRuntime } from './runtime.js';
 export { compile, emitJs, createRuntime, MendraError };
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 const make = js => (0, eval)(js);
 export function hashOf(built) { return createRuntime().sha256(Object.keys(built.sources).sort().map(k => built.sources[k]).join('\0')).slice(0, 16); }
@@ -28,3 +28,4 @@ export function describe(e, built) {
   if (e instanceof ReferenceError && /before initialization/.test(e.message)) return `${/g\d+\$(\w+?)'/.exec(e.message)?.[1] ?? 'A name'} was used before the line that creates it`;
   return `Unexpected error inside Mendra: ${e?.stack ?? e}`;
 }
+export { format } from './format.js';

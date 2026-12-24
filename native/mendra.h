@@ -1,6 +1,6 @@
 // What a compiled Mendra program may use. Kept free of system headers, so programs compile without any installed.
 typedef unsigned long long V; // every value: a number, or a tag in the bits that no real number uses
-typedef struct Type { const char *name; int n; const char *const *fields; int choice; } Type;
+typedef struct Type { const char *name; int n; const char *const *fields; int choice; const char *const *specs; } Type;
 typedef struct Rule { const char *outcome; V (*when)(V, V); V (*because)(V, V); V (*effects)(V, V); } Rule;
 typedef struct Repair { const char *from, *to; V (*effects)(V, V, V, V); } Repair; // outcomes joined with spaces; to is "" for "changes"
 #define NIL 0xFFF9000000000000ULL
@@ -34,10 +34,15 @@ V rt_fact(const char *t, V id, int n, const char *const *names, V *v, int pos); 
 const char *rt_c_text(V v); V rt_from_c(const char *s);
 V s_text(V a); V s_int(V a); V s_float(V a); V s_date(V a); V s_abs(V a); V s_min(V a, V b); V s_max(V a, V b); V s_sqrt(V a); V s_pow(V a, V b); V s_sin(V a); V s_cos(V a); V s_log(V a); V s_floor(V a); V s_ceil(V a); V s_round(V a); V s_range(V a, V b); V s_interest(V a, V b, V c, V d); V s_to_json(V a); V s_parse_json(V a);
 V s_today(void); V s_clock(void); V s_random(void); V s_args(void); V s_ask(V a); V s_env(V a); V s_read_file(V a); V s_write_file(V a, V b); V s_file_exists(V a); V s_serve(V a, V b); V s_fetch(V a, V b, V c, V d, V e); V s_sleep(V a); V s_wait_all(V a);
+V rt_sql(int n, V *v); V rt_html(int n, V *v); V rt_sqlList(V l, V type);
+V s_from_json(V a, V b); V s_connect(V a); V s_Database_all(V a, V b, V c); V s_Database_one(V a, V b, V c); V s_Database_run(V a, V b); V s_Database_script(V a, V b); V s_Database_transaction(V a, V b); V s_Database_close(V a); V s_unsafe_sql(V a); V s_unsafe_html(V a); V s_join_html(V a); V s_html_response(V a, V b); V s_json_response(V a, V b); V s_redirect(V a); V s_parse_form(V a); V s_cookie(V a, V b);
+V s_hash_password(V a); V s_check_password(V a, V b); V s_sha256(V a); V s_hmac_sha256(V a, V b); V s_same_secret(V a, V b); V s_random_token(V a); V s_uuid(void); V s_to_base64(V a); V s_from_base64(V a); V s_url_encode(V a); V s_url_decode(V a); V s_iso_time(V a); V s_parse_time(V a); V s_parse_csv(V a, V b); V s_to_csv(V a, V b);
+V s_append_file(V a, V b); V s_delete_file(V a); V s_make_folder(V a); V s_list_files(V a); V s_is_folder(V a); V s_run_command(V a, V b, V c); V s_warn(V a); V s_exit(V a); V s_Text_index_of(V a, V b); V s_Text_matches(V a, V b); V s_Text_find_all(V a, V b); V s_Text_capture(V a, V b); V s_Text_replace_pattern(V a, V b, V c); V s_Float_fixed(V a, V b);
+V s_List_take(V a, V b); V s_List_drop(V a, V b); V s_List_count(V a, V b); V s_List_chunk(V a, V b); V s_List_flatten(V a); V s_List_zip(V a, V b); V s_Map_pairs(V a);
 V s_balance(V a, V b); V s_notices(V a); V s_reviews(void); V s_beyond_repair(void); V s_recheck(V a); V s_history(void); V s_instructions(void); V s_mark_done(V a);
 V s_Text_length(V a); V s_Text_is_empty(V a); V s_Text_upper(V a); V s_Text_lower(V a); V s_Text_trim(V a); V s_Text_split(V a, V b); V s_Text_contains(V a, V b); V s_Text_starts_with(V a, V b); V s_Text_ends_with(V a, V b); V s_Text_replace(V a, V b, V c); V s_Text_slice(V a, V b, V c); V s_Text_chars(V a); V s_Text_lines(V a); V s_Text_repeat(V a, V b); V s_Text_pad_left(V a, V b, V c); V s_Text_pad_right(V a, V b, V c);
 V s_List_length(V a); V s_List_is_empty(V a); V s_List_first(V a); V s_List_last(V a); V s_List_at(V a, V b); V s_List_add(V a, V b); V s_List_map(V a, V b); V s_List_keep(V a, V b); V s_List_fold(V a, V b, V c); V s_List_any(V a, V b); V s_List_all(V a, V b); V s_List_find(V a, V b); V s_List_contains(V a, V b); V s_List_sort(V a); V s_List_sort_by(V a, V b); V s_List_reverse(V a); V s_List_join(V a, V b); V s_List_slice(V a, V b, V c); V s_List_unique(V a); V s_List_total(V a, V b); V s_List_group_by(V a, V b);
 V s_Map_length(V a); V s_Map_get(V a, V b); V s_Map_put(V a, V b, V c); V s_Map_remove(V a, V b); V s_Map_has(V a, V b); V s_Map_keys(V a); V s_Map_values(V a);
 V s_Date_year(V a); V s_Date_month(V a); V s_Date_day(V a); V s_Date_weekday(V a); V s_Money_currency(V a);
 V s_Json_get(V a, V b); V s_Json_text(V a); V s_Json_int(V a); V s_Json_float(V a); V s_Json_bool(V a); V s_Json_list(V a);
-typedef struct Program { const char *const *files; const char *const *sources; int nfiles; void (*init)(void); void (*main)(void); void (*const *tests)(void); const char *const *test_names; int ntests; } Program;
+typedef struct Program { const char *const *files; const char *const *sources; int nfiles; void (*init)(void); void (*main)(void); void (*const *tests)(void); const char *const *test_names; int ntests; const Type *const *types; } Program;

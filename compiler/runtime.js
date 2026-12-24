@@ -35,6 +35,8 @@ export function createRuntime(host = {}, files = []) {
   class Task { constructor(f) { try { this.value = f() ?? null; } catch (e) { if (!(e instanceof Fail)) throw e; this.error = e; } } }
   class Fact { constructor(t, id) { this.$t = t; this.id = id; } }
   class Json { constructor(v) { this.v = v; } }
+  class Html { constructor(s) { this.s = s; } }
+  class Sql { constructor(l) { this.l = l; } }
   const hk = k => typeof k === 'object' ? show(k, true) : k;
 
   const day = s => new Day(Date.parse(s + 'T00:00:00Z') / 864e5);
@@ -72,7 +74,7 @@ export function createRuntime(host = {}, files = []) {
     if (v instanceof Day) return iso(v);
     if (v instanceof Money) return pretty(v);
     if (v instanceof Rec) return v.t.name + (v.v.length ? '(' + v.v.map((x, i) => v.t.fields[i] + ': ' + show(x, true)).join(', ') + ')' : '');
-    if (v instanceof Task) return '<task>';
+    if (v instanceof Task) return '<task>'; if (v instanceof Html) return v.s; if (v instanceof Sql) return v.l.map((x, i) => i % 2 ? '?' : x).join('');
     if (v instanceof Fact) return v.$t + ' ' + v.id;
     if (v instanceof Json) return JSON.stringify(v.v);
     return String(v);
@@ -86,7 +88,7 @@ export function createRuntime(host = {}, files = []) {
     if (a instanceof Money) return a.c === b.c && a.m === b.m;
     if (a instanceof Rec) return a.t === b.t && a.v.every((x, i) => eq(x, b.v[i]));
     if (a instanceof Fact) return a.$t === b.$t && a.id === b.id;
-    if (a instanceof Json) return JSON.stringify(a.v) === JSON.stringify(b.v);
+    if (a instanceof Json) return JSON.stringify(a.v) === JSON.stringify(b.v); if (a instanceof Html) return a.s === b.s; if (a instanceof Sql) return a.l.length === b.l.length && a.l.every((x, i) => eq(x, b.l[i]));
     return false;
   }
   const cmp = (a, b, p) => {
@@ -120,8 +122,9 @@ export function createRuntime(host = {}, files = []) {
   const dec = (t, v) => { if (v === null) return null; if (t[0] === '?') t = t.slice(1); return t === 'Money' ? money(v) : t === 'Date' ? day(v) : t[0] === '@' ? new Fact(t.slice(1), v) : v; };
   const fkey = h => h.$t + '/' + h.id;
 
-  function sha256(s) {
-    const b = new TextEncoder().encode(s), K = sha256.K ??= (() => { const k = []; for (let n = 2; k.length < 64; n++) { let p = true; for (let i = 2; i * i <= n; i++) if (n % i === 0) p = false; if (p) k.push([(Math.cbrt(n) % 1) * 2 ** 32 | 0, (Math.sqrt(n) % 1) * 2 ** 32 | 0]); } return k; })();
+  function sha256(s) { return sha256.raw(new TextEncoder().encode(s)); }
+  sha256.raw = b => {
+    b = new Uint8Array(b); const  K = sha256.K ??= (() => { const k = []; for (let n = 2; k.length < 64; n++) { let p = true; for (let i = 2; i * i <= n; i++) if (n % i === 0) p = false; if (p) k.push([(Math.cbrt(n) % 1) * 2 ** 32 | 0, (Math.sqrt(n) % 1) * 2 ** 32 | 0]); } return k; })();
     const H = K.slice(0, 8).map(x => x[1]), len = ((b.length + 72) >> 6) << 6, d = new Uint8Array(len), dv = new DataView(d.buffer);
     d.set(b); d[b.length] = 128; dv.setUint32(len - 8, Math.floor(b.length / 2 ** 29)); dv.setUint32(len - 4, b.length << 3);
     const w = new Int32Array(64), r = (x, n) => (x >>> n) | (x << (32 - n));
@@ -135,7 +138,7 @@ export function createRuntime(host = {}, files = []) {
       [A, B, C, D, E, F, G, I].forEach((x, i) => { H[i] = (H[i] + x) | 0; });
     }
     return H.map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
-  }
+  };
 
   function emit(e) { e = { seq: events.length + 1, ...e, prev: lastHash }; e.hash = sha256(JSON.stringify(e)); apply(e); }
   function apply(e) { // the only place where stored state changes
@@ -279,8 +282,39 @@ export function createRuntime(host = {}, files = []) {
     if (v instanceof Rec && (v.v.length || !v.t.choice)) return '{' + [...v.t.choice ? ['"kind":' + JSON.stringify(v.t.name)] : [], ...v.v.map((x, i) => JSON.stringify(v.t.fields[i]) + ':' + toJson(x))].join(',') + '}';
     return JSON.stringify(jsonOut(v));
   };
+  const readAs = (sp, i, j, w) => { // returns the value; sp is the shape the checker wrote
+    const bad = want => { throw new Fail(`${w || 'This JSON'} should be ${want}, but ${j === undefined ? 'it is missing' : j === null ? 'it is null' : typeof j === 'number' ? 'it is a number' : typeof j === 'string' ? 'it is a text' : Array.isArray(j) ? 'it is a list' : typeof j === 'object' ? 'it is an object' : 'it is true or false'}`); }, obj = j !== null && typeof j === 'object' && !Array.isArray(j);
+    const fields = t => new Rec(t, t.fields.map((n, k) => { const x = Object.hasOwn(j, n) ? j[n] : undefined, s = t.specs[k], at = w ? w + '.' + n : n; if (x === undefined) { if (s[0] === '?') return null; throw new Fail(`${at} should be there, but it is missing`); } return readAs(s, 0, x, at); }));
+    switch (sp[i]) {
+      case '?': return j === null ? null : readAs(sp, i + 1, j, w); case 'j': return new Json(j); case 'i': return Number.isSafeInteger(j) ? j : bad('a whole number'); case 'f': return typeof j === 'number' ? j : bad('a number'); case 't': return typeof j === 'string' ? j : bad('a text'); case 'b': return typeof j === 'boolean' ? j : bad('true or false');
+      case 'd': { if (typeof j !== 'string') bad('a date like 2026-12-24'); const d = std.date(j); if (!d) throw new Fail(`${w} should be a date like 2026-12-24, but it is ${show(j, true)}`); return d; }
+      case 'm': { const m = typeof j === 'string' && /^-?\d{1,15}(\.(\d+))? ([A-Z]{3})$/.exec(j); if (!m || (m[2] ?? '').slice(places(m[3])).replace(/0+$/, '')) throw new Fail(`${w} should be money like "12.50 USD", but it is ${typeof j === 'object' ? show(new Json(j)) : show(j, true)}`); return money(j); }
+      case '[': return Array.isArray(j) ? new List(j.map((x, k) => readAs(sp, i + 1, x, `${w}[${k}]`))) : bad('a list'); case '{': return obj ? new Dict(new Map(Object.entries(j).map(([k, x]) => [k, [k, readAs(sp, i + 1, x, w ? w + '.' + k : k)]]))) : bad('an object');
+      case '#': return obj ? fields(T[parseInt(sp.slice(i + 1), 10)]) : bad('an object');
+      case '|': { const name = typeof j === 'string' ? j : obj ? j.kind : undefined; for (const t of sp.slice(i + 1, sp.indexOf(';', i)).split(',').map(x => T[x])) if (t.name === name && (t.fields.length > 0) === obj) return obj ? fields(t) : new Rec(t, []); if (typeof name === 'string') throw new Fail(`${w || 'This JSON'}: there is no option called ${name}`); return bad('one of the options'); }
+    }
+  };
+  const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]), named = (n, ...v) => new Rec(T.find(t => t.name === n && t.std), v);
+  const html = l => { let o = ''; l.forEach((x, i) => { if (i % 2 === 0) { o += x; return; } if (x === null) return; if (x instanceof Html) { o += x.s; return; } if (x instanceof List && x.arr().every(y => y instanceof Html)) { o += x.arr().map(y => y.s).join(''); return; } x = show(x); if (/(?<![a-z])(href|src|action|formaction|poster|data|ping)[ \t\r\n]*=[ \t\r\n]*["']$/i.test(o) && !/^([^:/?#\0- ]*([/?#]|$)|(https?|mailto|tel):)/i.test(x)) { o += '#blocked'; return; } o += esc(x); }); return new Html(o); };
+  const utf8 = s => new TextEncoder().encode(s), unutf8 = b => new TextDecoder().decode(new Uint8Array(b)), hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(''), unhex = s => s.match(/../g).map(x => parseInt(x, 16)), bytes = n => crypto.getRandomValues(new Uint8Array(n));
+  const percent = (s, plus) => { const b = [], u = utf8(s); for (let i = 0; i < u.length; i++) { const h = String.fromCharCode(u[i + 1] ?? 0, u[i + 2] ?? 0); if (u[i] === 37 && /^[0-9a-f]{2}$/i.test(h)) { b.push(parseInt(h, 16)); i += 2; } else b.push(plus && u[i] === 43 ? 32 : u[i]); } return unutf8(b); };
+  const hmac = (k, m) => { let key = [...utf8(k)]; const bin = l => String.fromCharCode(...l); const sh = l => unhex(sha256.raw(l)); if (key.length > 64) key = sh(key); while (key.length < 64) key.push(0); void bin; return hex(sh([...key.map(x => x ^ 0x5c), ...sh([...key.map(x => x ^ 0x36), ...utf8(m)])])); };
+  const re = (p, f = '') => { try { return new RegExp(p, 'u' + f); } catch (e) { return crash(`The pattern ${show(p, true)} is not valid: ${e.message}`); } }, off = w => () => { throw new Fail(`${w} not available in the playground`); };
   const lists = l => l.arr();
   const std = {
+    from_json: (sp, s) => { let j; try { j = JSON.parse(s); } catch { throw new Fail('This text is not valid JSON'); } return readAs(sp, 0, j, ''); },
+    connect: off('Databases are'), Database_run: off('Databases are'), Database_all: off('Databases are'), Database_one: off('Databases are'), Database_script: off('Databases are'), Database_transaction: off('Databases are'), Database_close: () => {}, unsafe_sql: s => new Sql([s]), unsafe_html: s => new Html(s), join_html: l => new Html(l.arr().map(x => x.s).join('')),
+    html_response: (h, st) => named('Response', st, (/^<!doctype/i.test(h.s) ? '' : '<!doctype html>\n') + h.s, 'text/html', null), json_response: (v, st) => named('Response', st, toJson(v), 'application/json', null), redirect: a => named('Response', 303, '', '', new Dict(new Map([['location', ['location', a]]]))),
+    parse_form: s => new Dict(new Map(s.split('&').filter(Boolean).map(x => { const i = x.indexOf('='), k = percent(i < 0 ? x : x.slice(0, i), true); return [k, [k, i < 0 ? '' : percent(x.slice(i + 1), true)]]; }))), cookie: (r, n) => { const h = r.v[4]?.table().get('cookie')?.[1]; if (h == null) return null; for (const x of h.split(';')) { const y = x.trim(); if (y.startsWith(n + '=')) return y.slice(n.length + 1); } return null; },
+    hash_password: () => crash('Passwords can only be protected by a program on your computer'), check_password: () => crash('Passwords can only be checked by a program on your computer'), sha256, hmac_sha256: hmac, same_secret: (a, b) => a === b, random_token: n => n >= 1 && n <= 1024 ? hex(bytes(n)) : crash('random_token needs 1 to 1024 bytes'), uuid: () => crypto.randomUUID(),
+    to_base64: s => btoa(String.fromCharCode(...utf8(s))), from_base64: s => { if (/[^A-Za-z0-9+/_=-]/.test(s)) return null; try { const b = Uint8Array.from(atob(s.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)); return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(b); } catch { return null; } }, url_encode: s => encodeURIComponent(s).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()), url_decode: s => percent(s, false),
+    iso_time: n => { const d = new Date(n); return isNaN(d) || d.getUTCFullYear() < 1 || d.getUTCFullYear() > 9999 ? crash('This time is out of range') : d.toISOString(); }, parse_time: s => { const m = /^(\d{4}-\d\d-\d\d)[T ](\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,9}))?|\.(\d{1,9}))?(Z|[+-]\d\d(?::\d\d)?)$/.exec(s), d = m && std.date(m[1]); if (!d || +m[2] > 23 || +m[3] > 59 || +(m[4] ?? 0) > 59) return null; let o = 0; if (m[7] !== 'Z') { const [h, k = '0'] = m[7].slice(1).split(':'); if (+h > 23 || +k > 59) return null; o = (+h * 60 + +k) * (m[7][0] === '-' ? -1 : 1); } return d.n * 864e5 + (+m[2] * 60 + +m[3] - o) * 6e4 + +(m[4] ?? 0) * 1e3 + +((m[5] ?? m[6] ?? '').padEnd(3, '0').slice(0, 3)); },
+    parse_csv: (s, q) => { if (q.length !== 1 || '"\r\n'.includes(q)) crash('The separator must be one plain character'); const rows = []; let i = s[0] === '\ufeff' ? 1 : 0; while (i < s.length) { const row = []; for (;;) { let c = ''; if (s[i] === '"') { i++; for (; i < s.length; i++) { if (s[i] === '"') { if (s[i + 1] === '"') i++; else { i++; break; } } c += s[i]; } } while (i < s.length && s[i] !== q && s[i] !== '\n' && s[i] !== '\r') c += s[i++]; row.push(c); if (s[i] === q) { i++; continue; } break; } if (s[i] === '\r') i++; if (s[i] === '\n') i++; rows.push(new List(row)); } return new List(rows); },
+    to_csv: (rows, q) => q.length !== 1 ? crash('The separator must be one plain character') : rows.arr().map(r => r.arr().map(c => /["\r\n]/.test(c) || c.includes(q) || (r.n === 1 && !c) ? '"' + c.replaceAll('"', '""') + '"' : c).join(q) + '\n').join(''),
+    append_file: off('Files are'), delete_file: off('Files are'), make_folder: off('Files are'), list_files: off('Files are'), is_folder: () => false, run_command: off('Commands are'), warn: s => host.say(s), exit: () => crash('The program ended itself'),
+    Text_index_of: (s, x) => { const i = s.indexOf(x); return i < 0 ? null : [...s.slice(0, i)].length; }, Text_matches: (s, p) => re(p).test(s), Text_find_all: (s, p) => new List([...s.matchAll(re(p, 'g'))].map(m => m[0])), Text_capture: (s, p) => { const m = re(p).exec(s); return m && new List([...m].map(x => x ?? '')); }, Text_replace_pattern: (s, p, b) => s.replace(re(p, 'g'), () => b),
+    Float_fixed: (x, n) => { if (n < 0 || n > 15) crash('fixed needs 0 to 15 places'); if (!Number.isFinite(x) || Math.abs(x) >= 1e21) return show(x); const t = String(Math.abs(x)); if (t.includes('e')) return (0).toFixed(n); const [w, f = ''] = t.split('.'); let d = BigInt(w + f.slice(0, n).padEnd(n, '0')); if ((f[n] ?? '0') >= '5') d++; const g = d.toString().padStart(n + 1, '0'); return (x < 0 && d ? '-' : '') + (n ? g.slice(0, -n) + '.' + g.slice(-n) : g); },
+    List_take: (l, n) => new List([...l].slice(0, Math.max(0, n))), List_drop: (l, n) => new List([...l].slice(Math.max(0, n))), List_count: (l, f) => l.arr().filter(x => f(x)).length, List_chunk: (l, n) => { if (n < 1) crash('chunk needs a size of 1 or more'); const o = []; for (let i = 0; i < l.n; i += n) o.push(new List(l.arr().slice(i, i + n))); return new List(o); }, List_flatten: l => new List(l.arr().flatMap(x => x.arr())), List_zip: (a, b) => new List(a.arr().slice(0, b.n).map((x, i) => named('Pair', x, b.a[i]))), Map_pairs: m => new List([...m.table().values()].map(([k, v]) => named('Pair', k, v))),
     text: v => show(v), int: s => /^\s*[+-]?\d+\s*$/.test(s) && Number.isSafeInteger(+s) ? +s : null, float: s => s.trim() !== '' && /^[\s\d.eE+-]+$/.test(s) && Number.isFinite(+s) ? +s : null,
     date: s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z')) && iso(day(s)) === s ? day(s) : null,
     today, clock: () => host.clock ? host.clock() : Date.now(), random: () => host.random ? host.random() : Math.random(), args: () => new List([...host.args ?? []]),
@@ -301,7 +335,7 @@ export function createRuntime(host = {}, files = []) {
       const c = { fact: () => `recorded ${e.fact}`, correction: () => `${e.on} corrected ${e.fact}.${e.field} from ${e.from ?? 'nothing'} to ${e.to ?? 'nothing'}: ${e.why}`, decision: () => `${e.cause ? e.since : e.on} ${e.decision} ${e.subject} is ${e.outcome}: ${e.reason}`, repair: () => `${e.on} repaired ${e.decision} ${e.subject}: ${e.from} becomes ${e.to}`, recheck: () => `${e.on} rechecked everything: ${e.why}`, done: () => `finished instruction ${e.id}` };
       return c[e.type]();
     })),
-    instructions: () => { const s = settled(); return new List([...allEffects()].filter(x => !s.has(x.id) && x.kind !== 'cannot' && x.kind !== 'silent').map(x => new Rec(T.find(t => t.name === 'Instruction'), [x.id, x.kind, x.party, x.amount ? money(x.amount) : null, x.note, `${x.e.decision} ${x.e.subject}`]))); },
+    instructions: () => { const s = settled(); return new List([...allEffects()].filter(x => !s.has(x.id) && x.kind !== 'cannot' && x.kind !== 'silent').map(x => new Rec(T.find(t => t.name === 'Instruction' && t.std), [x.id, x.kind, x.party, x.amount ? money(x.amount) : null, x.note, `${x.e.decision} ${x.e.subject}`]))); },
     mark_done: id => { if (![...allEffects()].some(x => x.id === id)) crash(`There is no instruction ${id}`); if (!settled().has(id)) atomic(() => emit({ type: 'done', id })); },
 
     Text_length: s => [...s].length, Text_upper: s => s.toUpperCase(), Text_lower: s => s.toLowerCase(), Text_trim: s => s.trim(), Text_split: (s, x) => new List(x === '' ? [...s] : s.split(x)), Text_contains: (s, x) => s.includes(x),
@@ -322,7 +356,7 @@ export function createRuntime(host = {}, files = []) {
 
   return {
     std, show, eq, cmp, Fail, Crash, crash, load, sha256, events: () => events, standing: () => standing,
-    say: v => host.say(show(v)), list: a => new List(a), map: a => new Dict(new Map(a.map(([k, v]) => [hk(k), [k, v]]))), day, money, rec: (t, v) => new Rec(t, v), types: t => T = t, start: f => new Task(f), wait, old,
+    say: v => host.say(show(v)), list: a => new List(a), map: a => new Dict(new Map(a.map(([k, v]) => [hk(k), [k, v]]))), day, money, rec: (t, v) => new Rec(t, v), types: t => T = t, start: f => new Task(f), wait, old, html, sql: l => { const o = [l[0]]; for (let i = 1; i < l.length; i += 2) if (l[i] instanceof Sql) { o[o.length - 1] += l[i].l[0]; o.push(...l[i].l.slice(1)); o[o.length - 1] += l[i + 1]; } else o.push(l[i], l[i + 1]); return new Sql(o); }, sqlList: (l, t) => l.n ? new Sql(['', ...l.arr().flatMap((x, i) => [x, i + 1 < l.n ? ', ' : ''])]) : new Sql([`select cast(null as ${t}) where 1 = 0`]),
     with: (r, l) => { const v = [...r.v]; for (const [i, x] of l) v[i] = x; return new Rec(r.t, v); }, effect: (kind, party, amount, note) => { if (party !== '' && !party.trim()) crash('A party cannot be blank'); return effect(kind, party, amount, note); }, int,
     addM: (a, b, p) => { same(a, b, p); return new Money(a.c, big(a.m + b.m, p)); }, subM: (a, b, p) => { same(a, b, p); return new Money(a.c, big(a.m - b.m, p)); }, mulM: (a, x, p) => { const [n, d] = ratio(x); return new Money(a.c, big(div(a.m * n, d), p)); },
     divM: (a, x, p) => { const [n, d] = ratio(x); if (n === 0n) crash('Cannot divide by zero', p); return new Money(a.c, big(div(a.m * d, n), p)); }, ratioM: (a, b, p) => { same(a, b, p); if (b.m === 0n) crash('Cannot divide by zero', p); return Number(a.m) / Number(b.m); }, negM: a => new Money(a.c, -a.m),

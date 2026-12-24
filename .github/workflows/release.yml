@@ -1,0 +1,20 @@
+# Push a tag such as v0.3.0 to publish a release.
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sudo apt-get update && sudo apt-get install -y llvm && pip install --break-system-packages ziglang==0.17.1
+      - run: sh tools/release-linux.sh x64 && sh tools/release-linux.sh arm64
+      - run: test "v$(./mendra-linux-x64 version)" = "$GITHUB_REF_NAME"
+      - run: MENDRA=$PWD/mendra-linux-x64 node --test test/*.test.js
+      - run: sha256sum mendra-linux-* > SHA256SUMS && gh release create "$GITHUB_REF_NAME" mendra-linux-x64 mendra-linux-arm64 SHA256SUMS install.sh --title "Mendra $GITHUB_REF_NAME" --notes-file CHANGELOG.md
+        env: { GH_TOKEN: '${{ github.token }}' }

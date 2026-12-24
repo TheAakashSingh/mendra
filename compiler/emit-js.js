@@ -12,7 +12,7 @@ const E = x => {
     case 'neg': return `(-${E(a)})`; case 'not': return `!(${E(a)})`; case 'and': return `(${E(a)} && ${E(b)})`; case 'or': return `(${E(a)} || ${E(b)})`;
     case 'neq': return `(${E(a)} === ${E(b)})`; case 'eq': return `rt.eq(${E(a)}, ${E(b)})`; case 'ncmp': return `(${E(b)} ${a} ${E(c)})`; case 'cmp': return `(rt.cmp(${E(b)}, ${E(c)}, ${E(d)}) ${a} 0)`; case 'num2': return `(${E(b)} ${a} ${E(c)})`; case 'int': return `rt.int(${E(a)}, ${E(b)})`;
     case 'cond': return `(${E(a)} ? ${E(b)} : ${E(c)})`; case 'else': return `(${E(a)} ?? ${E(b)})`; case 'isnil': return `(${E(a)} === null)`; case 'istag': return `(${E(a)}?.t === T[${b}])`; case 'isout': return `(${E(a)} === ${S(b)})`;
-    case 'rescue': return `rt.rescue(() => ${E(a)}, (${b ? E(b) : ''}) => ${E(c)})`; case 'lam': return `((${a.map(E).join(', ')}) => ${E(b)})`; case 'old': return `rt.old(() => ${E(a)})`;
+    case 'rescue': return `rt.rescue(() => ${E(a)}, (${b ? E(b) : ''}) => ${E(c)})`; case 'lam': return `((${a.map(E).join(', ')}) => ${E(b)})`; case 'many': return `[${a.map(E).join(', ')}]`; case 'old': return `rt.old(() => ${E(a)})`;
     case 'call': case 'callv': return `${E(a)}(${b.map(E).join(', ')})`; case 'std': return `rt.std.${a}(${b.map(E).join(', ')})`; case 'r': return `rt.${a}(${x.slice(2).map(E).join(', ')})`;
     case 'start': return `rt.start(() => ${E(a)})`; case 'fact': return `rt.fact(${S(a)}, ${E(b)}, { ${c.map((n, i) => `${S(n)}: ${E(d[i])}`).join(', ')} }, ${E(x[5])})`;
   }
