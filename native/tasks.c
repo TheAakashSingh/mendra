@@ -1,4 +1,8 @@
 // Lightweight tasks. Each has its own stack; a task that waits lets the others run.
+#if defined(__APPLE__) // before any other header, or ucontext_t is too small
+#define _DARWIN_C_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
 #include "rt.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,27 +17,42 @@
 #include <netdb.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
-#if defined(__APPLE__)
-#define _XOPEN_SOURCE 700
-#endif
 #include <ucontext.h>
 #define GUARD 65536
+#if defined(__APPLE__) && defined(__aarch64__) && !defined(OWN_SWITCH)
+#define OWN_SWITCH // swapcontext does not work reliably there
+#endif
+#ifdef OWN_SWITCH // saves what a function must keep on its own stack, and goes on with another stack
+#ifdef __APPLE__
+#define SYM "_mendra_switch"
+#else
+#define SYM "mendra_switch"
+#endif
+void mendra_switch(char **from, char *to);
+__asm__(".text\n.p2align 2\n.globl " SYM "\n" SYM ":\n sub sp, sp, #160\n stp x19, x20, [sp]\n stp x21, x22, [sp, #16]\n stp x23, x24, [sp, #32]\n stp x25, x26, [sp, #48]\n stp x27, x28, [sp, #64]\n stp x29, x30, [sp, #80]\n stp d8, d9, [sp, #96]\n stp d10, d11, [sp, #112]\n stp d12, d13, [sp, #128]\n stp d14, d15, [sp, #144]\n mov x9, sp\n str x9, [x0]\n mov sp, x1\n"
+  " ldp x19, x20, [sp]\n ldp x21, x22, [sp, #16]\n ldp x23, x24, [sp, #32]\n ldp x25, x26, [sp, #48]\n ldp x27, x28, [sp, #64]\n ldp x29, x30, [sp, #80]\n ldp d8, d9, [sp, #96]\n ldp d10, d11, [sp, #112]\n ldp d12, d13, [sp, #128]\n ldp d14, d15, [sp, #144]\n add sp, sp, #160\n ret\n");
+typedef char *Ctx;
+#define SWITCH(from, to) mendra_switch(from, *(to))
+#else
+typedef ucontext_t Ctx;
+#define SWITCH(from, to) swapcontext(from, to)
+#endif
 #define TASK_STACK ((size_t)16 << 20)
 #define MAIN_STACK ((size_t)512 << 20)
 typedef struct Co {
-  ucontext_t c; char *stack; size_t size; char *sp; struct Co *all, *prev, *next; // next: run queue
+  Ctx c; char *stack; size_t size; char *sp; struct Co *all, *prev, *next; // next: run queue
   Handler *handlers; void (*entry)(void); V handle; void *f; int n; V args[8]; struct Co *waiters, *wnext; int fd, ev, ready; double until; int slot, parked;
 } Co;
-static Co *cur, *mainco, *all, *qh, *qt, *freeco; static int nfree; static ucontext_t back; static Co **parked; static int nparked, cparked; static struct pollfd *pf; static int cpf;
+static Co *cur, *mainco, *all, *qh, *qt, *freeco; static int nfree; static Ctx back; static Co **parked; static int nparked, cparked; static struct pollfd *pf; static int cpf;
 static int unseen; static V unseen_v[1] = { NIL };
 double rt_now(void); static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 Handler *co_handler(void) { return cur ? cur->handlers : NULL; }
 void handler_push(Handler *h, int crash) { h->up = cur->handlers; h->crash = crash; cur->handlers = h; } void handler_pop(void) { cur->handlers = cur->handlers->up; }
 V task_self(void) { return cur->handle; }
 static void ready(Co *c) { c->next = NULL; if (qt) qt->next = c; else qh = c; qt = c; }
-__attribute__((noinline)) static void leave(void) { cur->sp = __builtin_frame_address(0); swapcontext(&cur->c, &back); }
+__attribute__((noinline)) static void leave(void) { cur->sp = __builtin_frame_address(0); SWITCH(&cur->c, &back); }
 __attribute__((noinline, no_sanitize_address)) void co_scan(void (*range)(char *, char *)) {
-  for (Co *c = all; c; c = c->all) { range((char *)c, (char *)(c + 1)); char *sp = c == cur ? (char *)__builtin_frame_address(0) : c->sp ? c->sp - 256 : NULL; if (sp) { if (sp < c->stack + GUARD) sp = c->stack + GUARD; range(sp, c->stack + c->size); } }
+  for (Co *c = all; c; c = c->all) { range((char *)c, (char *)(c + 1)); char *sp = c == cur ? (char *)__builtin_frame_address(0) : c->sp ? c->sp - 512 : NULL; if (sp) { if (sp < c->stack + GUARD) sp = c->stack + GUARD; range(sp, c->stack + c->size); } }
 }
 static void drop(Co *c) { if (c->prev) c->prev->all = c->all; else all = c->all; if (c->all) c->all->prev = c->prev; if (nfree < 64) { c->next = freeco; freeco = c; nfree++; } else { munmap(c->stack, c->size); free(c); } }
 static void trampoline(void) {
@@ -41,12 +60,18 @@ static void trampoline(void) {
   Handler h; Task *t = P(c->handle); if (!setjmp(h.j)) { handler_push(&h, 0); V *a = c->args, r; void *f = c->f;
     switch (c->n) { case 0: r = ((V(*)(void))f)(); break; case 1: r = ((V(*)(V))f)(a[0]); break; case 2: r = ((V(*)(V, V))f)(a[0], a[1]); break; case 3: r = ((V(*)(V, V, V))f)(a[0], a[1], a[2]); break; case 4: r = ((V(*)(V, V, V, V))f)(a[0], a[1], a[2], a[3]); break; case 5: r = ((V(*)(V, V, V, V, V))f)(a[0], a[1], a[2], a[3], a[4]); break; case 6: r = ((V(*)(V, V, V, V, V, V))f)(a[0], a[1], a[2], a[3], a[4], a[5]); break; case 7: r = ((V(*)(V, V, V, V, V, V, V))f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6]); break; default: r = ((V(*)(V, V, V, V, V, V, V, V))f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]); }
     handler_pop(); t->value = r; } else { t->error = rt_last_error; unseen++; unseen_v[0] = t->error; }
-  t->done = 1; t->co = NULL; for (Co *w = c->waiters; w;) { Co *n = w->wnext; ready(w); w = n; } c->waiters = NULL; c->sp = NULL; c->ready = -1; swapcontext(&c->c, &back); abort();
+  t->done = 1; t->co = NULL; for (Co *w = c->waiters; w;) { Co *n = w->wnext; ready(w); w = n; } c->waiters = NULL; c->sp = NULL; c->ready = -1; SWITCH(&c->c, &back); abort();
 }
 static Co *co_new(size_t size) {
   Co *c; if (size == TASK_STACK && freeco) { c = freeco; freeco = c->next; nfree--; char *s = c->stack; memset(c, 0, sizeof *c); c->stack = s; c->size = size; }
   else { c = calloc(1, sizeof *c); c->size = size; c->stack = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0); if (c->stack == MAP_FAILED || mprotect(c->stack, GUARD, PROT_NONE)) { free(c); return NULL; } }
-  c->all = all; if (all) all->prev = c; all = c; c->prev = NULL; getcontext(&c->c); c->c.uc_stack.ss_sp = c->stack + GUARD; c->c.uc_stack.ss_size = size - GUARD; c->c.uc_link = NULL; makecontext(&c->c, trampoline, 0); return c;
+  c->all = all; if (all) all->prev = c; all = c; c->prev = NULL; 
+#ifdef OWN_SWITCH
+  c->c = c->stack + size - 176; memset(c->c, 0, 176); ((void **)c->c)[11] = (void *)trampoline; return c;
+#else
+  getcontext(&c->c); c->c.uc_stack.ss_sp = c->stack + GUARD; c->c.uc_stack.ss_size = size - GUARD; c->c.uc_link = NULL; makecontext(&c->c, trampoline, 0); return c;
+#endif
+
 }
 V rt_start(void *f, int n, V *v) {
   if (n > 8) rt_crash("A started function can take at most 8 values", -1); Co *c = co_new(TASK_STACK); if (!c) rt_crash("There are too many tasks at once", -1); Task *t = gc_alloc(sizeof(Task), 0); t->h.kind = K_TASK; t->value = NIL; t->error = NIL; t->co = c; c->handle = MK(t); c->f = f; c->n = n; if (n) memcpy(c->args, v, n * 8ul);
@@ -61,7 +86,7 @@ int co_poll(int fd, int ev, double ms) { // waits until fd is ready; 0 means the
 void co_sleep(double ms) { co_poll(-1, 0, ms < 0 ? 0 : ms); } V s_sleep(V ms) { co_sleep(D(ms)); return NIL; }
 static void loop(void) {
   for (;;) {
-    int spins = 0; while (qh) { Co *c = qh; qh = c->next; if (!qh) qt = NULL; cur = c; swapcontext(&back, &c->c); if (c->ready == -1 && !c->sp) { drop(c); } cur = NULL; if (++spins > 256 && nparked) break; }
+    int spins = 0; while (qh) { Co *c = qh; qh = c->next; if (!qh) qt = NULL; cur = c; SWITCH(&back, &c->c); if (c->ready == -1 && !c->sp) { drop(c); } cur = NULL; if (++spins > 256 && nparked) break; }
     if (!nparked) { if (qh) continue; out_flush(); fprintf(stderr, "Every task is waiting for another one, so nothing can go on\n"); exit(1); }
     if (cpf < nparked) { cpf = nparked * 2; pf = realloc(pf, cpf * sizeof *pf); } double t = now(), first = -1; for (int i = 0; i < nparked; i++) { Co *c = parked[i]; pf[i] = (struct pollfd){ c->fd, c->ev, 0 }; if (c->until && (first < 0 || c->until < first)) first = c->until; }
     int ms = qh ? 0 : first < 0 ? -1 : first <= t ? 0 : first - t > 1e9 ? 1000000000 : (int)(first - t) + 1; if (ms) out_flush(); int k = poll(pf, nparked, ms); if (k < 0 && errno != EINTR) { perror("poll"); exit(1); }

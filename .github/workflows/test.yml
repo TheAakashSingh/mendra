@@ -1,9 +1,13 @@
 name: test
 on: [push, pull_request]
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   linux:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -42,6 +46,7 @@ jobs:
   mac: # not supported yet: this job shows what is still missing
     runs-on: macos-15
     continue-on-error: true
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
