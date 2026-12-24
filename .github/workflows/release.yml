@@ -1,8 +1,7 @@
-# Push a tag such as v0.4.1 to publish a release. The files wait in a draft that nobody can see until they are installed and tested. Starting it by hand only builds and tests.
+# Actions, release, Run workflow: builds the version named in package.json and puts it in a draft release.
+# It is installed and tested on every kind of computer. Then a person presses Publish on the Releases page.
 name: release
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: write # drafts can only be read with this
@@ -11,18 +10,22 @@ env:
   GH_REPO: ${{ github.repository }}
 jobs:
   draft:
-    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs: { tag: '${{ steps.t.outputs.tag }}' }
     steps:
       - uses: actions/checkout@v5
-      - run: |
-          test "v$(sed -n 's/.*"version": "\(.*\)".*/\1/p' package.json)" = "$GITHUB_REF_NAME"
+      - id: t
+        run: |
+          TAG=v$(sed -n 's/.*"version": "\(.*\)".*/\1/p' package.json); echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           awk '/^## /{n++} n==1' CHANGELOG.md | tail -n +2 > notes.md
-          gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Mendra ${GITHUB_REF_NAME#v} (beta)" --notes-file notes.md
+          if gh release view "$TAG" --json isDraft --jq .isDraft > draft.txt 2>/dev/null; then
+            grep -q true draft.txt || { echo "$TAG is already published. Raise the version first."; exit 1; }
+            gh release edit "$TAG" --target "$GITHUB_SHA" --notes-file notes.md
+          else gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Mendra ${TAG#v} (beta)" --notes-file notes.md; fi
   linux:
     needs: draft
-    if: ${{ !failure() && !cancelled() }}
+    env: { TAG: '${{ needs.draft.outputs.tag }}' }
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -32,25 +35,30 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y llvm && pip install --break-system-packages ziglang==0.17.1
       - run: sh tools/release-linux.sh x64 && sh tools/release-linux.sh arm64
       - run: MENDRA=$PWD/mendra-linux-x64 node --test test/*.test.js
-      - if: github.ref_type == 'tag'
-        run: gh release upload "$GITHUB_REF_NAME" mendra-linux-* --clobber
+      - run: gh release upload "$TAG" mendra-linux-* --clobber
   mac:
     needs: draft
-    if: ${{ !failure() && !cancelled() }}
+    env: { TAG: '${{ needs.draft.outputs.tag }}' }
     runs-on: macos-15
     timeout-minutes: 12
-    env: { MACOSX_DEPLOYMENT_TARGET: '13.0' }
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with: { node-version: 22 }
-      - run: sh build.sh && cp build/mendra mendra-mac-arm64
+      - run: MACOSX_DEPLOYMENT_TARGET=13.0 sh build.sh && cp build/mendra mendra-mac-arm64
       - run: MENDRA=$PWD/mendra-mac-arm64 node --test test/*.test.js
-      - if: github.ref_type == 'tag'
-        run: gh release upload "$GITHUB_REF_NAME" mendra-mac-arm64 --clobber
+      - run: gh release upload "$TAG" mendra-mac-arm64 --clobber
+  ready:
+    needs: [draft, linux, mac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env: { TAG: '${{ needs.draft.outputs.tag }}' }
+    steps:
+      - uses: actions/checkout@v5
+      - run: gh release download "$TAG" --dir files --pattern 'mendra-*' && (cd files && sha256sum mendra-* > SHA256SUMS && cat SHA256SUMS) && gh release upload "$TAG" files/SHA256SUMS install.sh --clobber
   install: # exactly as a visitor would, on each kind of computer
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, mac]
+    needs: [draft, ready]
+    env: { TAG: '${{ needs.draft.outputs.tag }}' }
     strategy:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
@@ -58,18 +66,8 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v5
-      - run: gh release download "$GITHUB_REF_NAME" --dir files --pattern 'mendra-*'
+      - run: gh release download "$TAG" --dir files
       - run: |
-          (cd files && shasum -a 256 mendra-* > SHA256SUMS) && sh install.sh files && export PATH="$HOME/.local/bin:$PATH"
+          sh files/install.sh files && export PATH="$HOME/.local/bin:$PATH"
           test "$(mendra version)" = "$(sed -n 's/.*"version": "\(.*\)".*/\1/p' package.json)"
           mendra test examples/refund_desk.mdr && mendra build examples/tour.mdr -o tour && ./tour && mendra new shop && cd shop && mendra run main.mdr
-  publish:
-    needs: install
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v5
-      - run: gh release download "$GITHUB_REF_NAME" --dir files --pattern 'mendra-*'
-      - run: |
-          (cd files && sha256sum mendra-* > SHA256SUMS) && gh release upload "$GITHUB_REF_NAME" files/SHA256SUMS install.sh --clobber
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
