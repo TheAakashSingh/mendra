@@ -1,2 +1,67 @@
-{ "name": "mendra", "displayName": "Mendra", "description": "Colours, errors while you type and autocomplete for the Mendra language", "version": "0.4.1", "publisher": "singhjitech", "license": "Apache-2.0", "engines": { "vscode": "^1.80.0" }, "categories": ["Programming Languages"], "main": "./extension.js", "activationEvents": ["onLanguage:mendra"],
-  "contributes": { "configuration": { "title": "Mendra", "properties": { "mendra.path": { "type": "string", "default": "mendra", "scope": "machine", "description": "Where the mendra command is" } } }, "languages": [{ "id": "mendra", "aliases": ["Mendra"], "extensions": [".mdr"], "configuration": "./language.json" }], "grammars": [{ "language": "mendra", "scopeName": "source.mendra", "path": "./syntaxes/mendra.json" }] } }
+{
+  "name": "mendra",
+  "displayName": "Mendra",
+  "description": "Colours, mistakes as you type, autocomplete, formatting and a file icon for the Mendra language",
+  "version": "0.4.2",
+  "publisher": "singhjitech",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:mendra"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "Mendra",
+      "properties": {
+        "mendra.path": {
+          "type": "string",
+          "default": "mendra",
+          "scope": "machine",
+          "description": "Where the mendra command is"
+        }
+      }
+    },
+    "languages": [
+      {
+        "id": "mendra",
+        "aliases": [
+          "Mendra"
+        ],
+        "extensions": [
+          ".mdr"
+        ],
+        "configuration": "./language.json",
+        "icon": {
+          "light": "./icons/mendra.svg",
+          "dark": "./icons/mendra.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mendra",
+        "scopeName": "source.mendra",
+        "path": "./syntaxes/mendra.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[mendra]": {
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true,
+        "editor.formatOnSave": true
+      }
+    }
+  },
+  "icon": "icons/mendra.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/TheAakashSingh/mendra",
+    "directory": "editors/vscode"
+  }
+}
