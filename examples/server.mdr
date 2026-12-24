@@ -1,0 +1,13 @@
+# A small web server. Run it, then open http://localhost:8080/hello?name=Asha
+fun handle(request: Request) -> Response
+  match request.path
+    "/" => give Response(200, "<h1>Mendra is running</h1>", "text/html")
+    "/hello" => give Response(200, to_json({"message": "Hello, {request.query.get("name") else "world"}"}), "application/json")
+    otherwise => give Response(404, "Nothing here", "text/plain")
+
+serve(8080, handle)
+
+test "says hello"
+  let r = handle(Request("GET", "/hello", {"name": "Asha"}, ""))
+  expect r.status == 200
+  expect r.body.contains("Asha")

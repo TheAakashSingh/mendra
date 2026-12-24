@@ -1,0 +1,71 @@
+# A tour of Mendra
+say "Hello, world"
+
+type User
+  name: Text
+  age: Int
+  email: Text?
+
+choice Shape
+  Circle(radius: Float)
+  Box(width: Float, height: Float)
+  Dot
+
+fun area(s: Shape) -> Float
+  match s
+    Circle(r) => give 3.14159 * r * r
+    Box(w, h) => give w * h
+    Dot => give 0.0
+
+fun contact(u: User) -> Text
+  if u.email is nothing
+    give "no email for {u.name}"
+  give u.email.lower()
+
+fun parse_age(s: Text) -> Int!
+  let n = int(s)
+  if n is nothing
+    fail "{s} is not a number"
+  if n < 0
+    fail "an age cannot be negative"
+  give n
+
+fun first_or<T>(xs: List<T>, fallback: T) -> T
+  give xs.first() else fallback
+
+let asha = User("Asha", 30)
+let older = asha with (age: 31, email: "ASHA@EXAMPLE.COM")
+say contact(asha)
+say contact(older)
+say older
+
+let shapes = [Circle(1.0), Box(2.0, 3.0), Dot]
+say shapes.map(s => area(s))
+say shapes.map(area).total(0.0)
+
+say parse_age("41") else 0
+say parse_age("abc") else problem => problem.length()
+
+var counts: Map<Text, Int> = {}
+for word in "the cat and the dog and the bird".split(" ")
+  counts = counts.put(word, (counts.get(word) else 0) + 1)
+say counts
+
+for i in 1 to 5
+  if i == 3
+    skip
+  say if i % 2 == 0 then "{i} is even" else "{i} is odd"
+
+let price = 1_250.50 USD
+say price * 1.18
+say 2026-12-24 + 30
+say (2026-12-31 - 2026-12-24)
+say first_or([], 7)
+
+test "areas"
+  expect area(Box(2.0, 3.0)) == 6.0
+  expect area(Dot) == 0.0
+
+test "ages"
+  expect (parse_age("12") else 0) == 12
+  expect (parse_age("-1") else e => 99) == 99

@@ -1,0 +1,62 @@
+# 50 claims on one policy. One wrong date is corrected, and everything it touched is repaired.
+fact Policy
+  ends: Date
+
+fact Claim
+  policy: Policy
+  patient: Text
+  hospital: Text
+  treated: Date
+  amount: Money
+
+decide cover(claim: Claim) -> approve | reject
+  affects claim.patient, claim.hospital
+
+  reject when claim.treated > claim.policy.ends
+    because "Treatment was after the policy ended"
+  approve otherwise
+    because "Treatment was inside the policy dates"
+    pay claim.amount to claim.hospital
+
+  repair
+    when reject becomes approve
+      pay claim.amount to claim.hospital
+      pay interest(claim.amount, 0.09, wrong_since, corrected_on) to claim.hospital
+      notify claim.patient, "Claim {claim.id} is approved after all."
+      notify claim.hospital, "{claim.amount} for claim {claim.id} is on its way."
+    when approve becomes reject
+      recover old claim.amount from old claim.hospital
+      cannot undo "The treatment for {claim.id} was already given"
+      notify claim.patient, "Claim {claim.id} was approved by mistake."
+      notify claim.hospital, "Please return {old claim.amount} for claim {claim.id}."
+    when approve changes
+      recover old claim.amount from old claim.hospital
+      pay claim.amount to claim.hospital
+      notify claim.patient, "Claim {claim.id} was corrected."
+      notify claim.hospital, "Claim {claim.id} is now {claim.amount}."
+
+let hospitals = ["City Hospital", "Lake Clinic", "North Care"]
+
+fun add_claims(policy: Policy, hospitals: List<Text>)
+  for i in 1 to 50
+    let c = Claim("C{i}", policy: policy, patient: "Patient {i}", hospital: hospitals[i % 3], treated: 2026-05-01 + i * 3, amount: (4_000 + i * 370) * 1 INR)
+    let first = cover(c, on: 2026-10-01)
+
+fun count_rejected() -> Int
+  give Claim.all().keep(c => cover(c) is reject).length()
+
+let policy = Policy("P1", ends: 2026-06-30)
+add_claims(policy, hospitals)
+say "Rejected before: {count_rejected()} of 50"
+correct policy.ends to 2026-08-31 on 2026-12-24 because "The policy was extended in June"
+say "Rejected after: {count_rejected()} of 50"
+for h in hospitals
+  say "{h.pad_right(14)} {balance(h, "INR")}"
+say "Messages to send: {instructions().keep(i => i.kind == "notify").length()}"
+
+test "every claim ends up right"
+  let p = Policy("P1", ends: 2026-06-30)
+  add_claims(p, hospitals)
+  expect count_rejected() == 30
+  correct p.ends to 2026-08-31 on 2026-12-24 because "Extended"
+  expect count_rejected() == 10

@@ -1,0 +1,87 @@
+# Health insurance claims that know how to repair their own mistakes.
+fact Policy
+  holder: Text
+  starts: Date
+  ends: Date
+
+fact Claim
+  policy: Policy
+  hospital: Text
+  treated: Date
+  amount: Money
+  approved_by: Text?
+
+decide cover(claim: Claim) -> approve | reject | refer
+  affects claim.policy.holder, claim.hospital
+
+  reject when claim.treated < claim.policy.starts or claim.treated > claim.policy.ends
+    because "Treatment on {claim.treated} was outside cover ({claim.policy.starts} to {claim.policy.ends})"
+  refer when claim.amount > 50_000 INR and claim.approved_by is nothing
+    because "Claims above 50,000 INR need a manager"
+    review by "claims manager"
+  approve otherwise
+    because "Treatment was inside the cover dates"
+    pay claim.amount to claim.hospital
+
+  repair
+    when reject or refer becomes approve
+      pay claim.amount to claim.hospital
+      pay interest(claim.amount, 0.09, wrong_since, corrected_on) to claim.hospital
+      notify claim.policy.holder, "Good news: claim {claim.id} is now approved."
+      notify claim.hospital, "Claim {claim.id} is approved. {claim.amount} plus interest is on its way."
+    when approve becomes reject or refer
+      recover old claim.amount from old claim.hospital
+      cannot undo "Treatment under claim {claim.id} was already given"
+      notify claim.policy.holder, "Claim {claim.id} was approved by mistake. You owe nothing."
+      notify claim.hospital, "Claim {claim.id} was approved by mistake. Please return {old claim.amount}."
+    when approve changes
+      recover old claim.amount from old claim.hospital
+      pay claim.amount to claim.hospital
+      notify claim.hospital, "Claim {claim.id} is corrected from {old claim.amount} to {claim.amount}."
+      silent for claim.policy.holder because "The holder pays nothing either way"
+    when reject becomes refer
+      review by "claims manager"
+      notify claim.policy.holder, "Claim {claim.id} is being looked at again."
+      notify claim.hospital, "Claim {claim.id} is being looked at again."
+    when refer becomes reject
+      notify claim.policy.holder, "Claim {claim.id} is outside the cover dates."
+      notify claim.hospital, "Claim {claim.id} is outside the cover dates."
+
+let policy = Policy("P1", holder: "Asha Rao", starts: 2026-01-01, ends: 2026-06-30)
+let claim = Claim("C1", policy: policy, hospital: "City Hospital", treated: 2026-07-10, amount: 40_000 INR)
+
+say "Claim C1: {cover(claim, on: 2026-07-15)}"
+say cover.reason(claim)
+
+correct policy.ends to 2026-12-31 on 2026-09-13 because "The renewal was entered late"
+
+say "Claim C1 after the correction: {cover(claim)}"
+say "City Hospital is owed {balance("City Hospital", "INR")}"
+for line in history()
+  say "  {line}"
+
+test "a late renewal is repaired with interest"
+  let p = Policy("T1", holder: "Asha", starts: 2026-01-01, ends: 2026-06-30)
+  let c = Claim("T1", policy: p, hospital: "City", treated: 2026-07-10, amount: 36_500 INR)
+  expect cover(c, on: 2026-07-15) is reject
+  correct p.ends to 2026-12-31 on 2026-08-14 because "Entered late"
+  expect cover(c) is approve
+  expect balance("City", "INR") == 36_770 INR
+  expect notices("Asha").length() == 1
+
+test "a wrong approval is recovered"
+  let p = Policy("T1", holder: "Asha", starts: 2026-01-01, ends: 2026-12-31)
+  let c = Claim("T1", policy: p, hospital: "City", treated: 2026-07-10, amount: 10_000 INR)
+  expect cover(c, on: 2026-07-15) is approve
+  correct c.treated to 2025-12-10 on 2026-08-01 because "Wrong year on the form"
+  expect cover(c) is reject
+  expect balance("City", "INR") == 0 INR
+  expect beyond_repair().length() == 1
+
+test "the money goes to the right hospital"
+  let p = Policy("T1", holder: "Asha", starts: 2026-01-01, ends: 2026-12-31)
+  let c = Claim("T1", policy: p, hospital: "City", treated: 2026-07-10, amount: 10_000 INR)
+  expect cover(c) is approve
+  correct c.hospital to "Lake" because "Two hospitals were mixed up"
+  expect balance("City", "INR") == 0 INR
+  expect balance("Lake", "INR") == 10_000 INR
