@@ -3,7 +3,7 @@
   "displayName": "Mendra",
   "description": "Colours, mistakes as you type, autocomplete, formatting and a file icon for the Mendra language",
   "version": "0.4.2",
-  "publisher": "singhjitech",
+  "publisher": "singhji-tech",
   "license": "Apache-2.0",
   "engines": {
     "vscode": "^1.80.0"
