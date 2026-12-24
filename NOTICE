@@ -1,2 +1,11 @@
 Mendra
 Copyright 2026 SinghJi Tech
+
+The mendra program contains:
+- TinyCC (libtcc), GNU Lesser General Public License 2.1. https://github.com/TinyCC/tinycc, commit 812efdd.
+  You may replace it with your own version: build.sh rebuilds everything from source.
+- QuickJS-ng 0.19.0 (commit 1be9d97be8), MIT License, Copyright Fabrice Bellard, Charlie Gordon, Ben Noordhuis, Saul Ibarra Corretge and contributors.
+- Mbed TLS 3.6.8, Apache License 2.0.
+native/dtoa.c, native/libunicode.c and their headers come from QuickJS-ng (MIT).
+Programs made with "mendra build" contain Mbed TLS and the QuickJS-ng files, but not TinyCC.
+The full licence texts are in licenses/.

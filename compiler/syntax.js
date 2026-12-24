@@ -10,8 +10,10 @@ export class MendraError extends Error {
 
 const CURRENCIES = new Set(('AED AFN ALL AMD ARS AUD AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWG').split(' '));
 export const isCurrency = c => CURRENCIES.has(c);
+const ZERO = new Set('BIF CLP DJF GNF JPY KMF KRW PYG RWF UGX VND VUV XAF XOF XPF'.split(' ')), THREE = new Set('BHD IQD JOD KWD LYD OMR TND'.split(' '));
+export const places = c => ZERO.has(c) ? 0 : THREE.has(c) ? 3 : 2;
 
-const OPS = ['=>', '->', '==', '!=', '<=', '>=', '+=', '-=', '//', '(', ')', '[', ']', '{', '}', ',', ':', '.', '+', '-', '*', '/', '%', '<', '>', '=', '?', '!', '|'];
+const OPS = [':=', '=>', '->', '==', '!=', '<=', '>=', '+=', '-=', '//', '(', ')', '[', ']', '{', '}', ',', ':', '.', '+', '-', '*', '/', '%', '<', '>', '=', '?', '!', '|'];
 const ID = /[\p{L}_][\p{L}\p{M}\p{N}_]*/uy;
 
 export function lex(src, base = { line: 1, col: 1 }, inline = false) {
@@ -54,7 +56,7 @@ export function lex(src, base = { line: 1, col: 1 }, inline = false) {
       m = match(/\d+(?:_\d+)*(\.\d+)?/y); i += m[0].length;
       const num = m[0].replaceAll('_', '');
       const cur = match(/ +([A-Z]{3})(?![\p{L}\p{N}_])/uy);
-      if (cur && isCurrency(cur[1])) { i += cur[0].length; push('money', `${num} ${cur[1]}`, p); continue; }
+      if (cur && isCurrency(cur[1])) { i += cur[0].length; const dp = places(cur[1]), fr = (m[1] ?? '').slice(1).replace(/0+$/, ''); if (fr.length > dp) throw new MendraError('M011', `${cur[1]} has ${dp ? 'only ' + dp : 'no'} decimal places`, at(p)); if (num.split('.')[0].length > 15) throw new MendraError('M011', 'This amount of money is too large', at(p)); push('money', `${num} ${cur[1]}`, p); continue; }
       ID.lastIndex = i; if (ID.exec(src)) throw new MendraError('M004', `A name cannot start with a number`, at(p));
       if (!m[1] && !Number.isSafeInteger(Number(num))) throw new MendraError('M005', 'This whole number is too large', at(p), 'The largest Int is 9007199254740991.');
       push(m[1] ? 'float' : 'int', num, p); continue;
@@ -102,7 +104,7 @@ export function lex(src, base = { line: 1, col: 1 }, inline = false) {
   }
 }
 
-const KEYWORDS = new Set('fun give let var if else then for in while match type choice fact decide use share extern pure test expect say fail try correct because stop skip and or not is to true false nothing old with from otherwise repair affects becomes when'.split(' '));
+const KEYWORDS = new Set('fun give loop from if else then in while start wait match type choice fact decide use share extern pure test expect say fail try correct because stop skip and or not is to true false nothing old with otherwise repair affects becomes when'.split(' '));
 const show = t => t.k === 'eof' ? 'the end of the file' : t.k === 'nl' ? 'the end of the line' : t.k === 'indent' ? 'an indented block' : t.k === 'dedent' ? 'the end of the block' : t.k === 'str' ? 'a text' : `"${t.v}"`;
 
 export function parse(src, file) { return new Parser(lex(src, { line: 1, col: 1, file }), file).program(); }
@@ -148,7 +150,7 @@ class Parser {
       this.p++; const names = [this.name()];
       while (this.eat(',')) names.push(this.name());
       this.need('from'); const s = this.cur;
-      if (s.k !== 'str' || s.parts.length !== 1) this.err('I expected a file, like "./shapes"');
+      if (s.k !== 'str' || s.parts.length !== 1) this.err('I expected a file or a package, like "./shapes" or "geometry"');
       this.p++; this.nl();
       return this.node('use', at, { names: names.map(n => n.v), path: s.parts[0] });
     }
@@ -157,7 +159,7 @@ class Parser {
       : this.is('decide') ? this.decide() : (this.is('extern') || (this.is('pure') && this.isAt(1, 'extern'))) ? this.extern() : this.is('test') ? this.test() : null;
     if (d) { d.share = share; if (share && d.k === 'test') this.err('Tests cannot be shared', undefined, at); return d; }
     const s = this.stmt();
-    if (share) { if (s.k !== 'let') this.err('Only fun, type, choice, fact, decide and let can be shared', undefined, at); s.share = true; }
+    if (share) { if (s.k !== 'let') this.err('Only functions, types, facts, decisions and names made with := can be shared', undefined, at); s.share = true; }
     return s;
   }
   generics() { const g = []; if (this.eat('<')) { do g.push(this.upper('a type parameter').v); while (this.eat(',')); this.need('>'); } return g; }
@@ -178,7 +180,7 @@ class Parser {
   extern() {
     const at = this.cur, pure = this.eat('pure'); this.need('extern'); this.need('fun');
     const n = this.file === 'std' ? this.name() : this.lower('a function name'), gen = this.generics(), params = this.params(), r = this.result();
-    let js = null; if (this.eat('=')) { const s = this.cur; if (s.k !== 'str' || s.parts.length !== 1) this.err('I expected the JavaScript code as a text'); js = s.parts[0]; this.p++; }
+    let js = null; if (this.eat('=')) { const s = this.cur; if (s.k !== 'str' || s.parts.length !== 1) this.err('I expected the name of a native function, like "hypot"'); js = s.parts[0]; this.p++; }
     this.nl(); return this.node('fun', at, { name: n.v, gen, params, ...r, extern: true, pure, js, body: [] });
   }
   test() { const at = this.cur; this.p++; const s = this.cur; if (s.k !== 'str' || s.parts.length !== 1) this.err('A test needs a name, like test "adds numbers"'); this.p++; return this.node('test', at, { name: s.parts[0], body: this.block(() => this.stmt()) }); }
@@ -254,17 +256,27 @@ class Parser {
   // ---- statements ----
   stmt() {
     const at = this.cur;
-    if (this.is('let') || this.is('var')) {
-      const k = this.cur.v; this.p++; const n = this.lower('a name'); const ty = this.eat(':') ? this.typeRef() : null; this.need('=', 'Every name needs a starting value.');
-      const value = this.expr(); this.nl(); return this.node('let', at, { name: n.v, mut: k === 'var', ty, value });
+    if (this.cur.k === 'id' && ['let', 'var', 'const'].includes(this.cur.v) && this.peek().k === 'id') this.err(`"${this.cur.v}" is not needed`, `Write ${this.peek().v} := ... to make a name.`);
+    if (this.cur.k === 'id' && ['for', 'repeat', 'foreach'].includes(this.cur.v) && this.peek().k !== 'op') this.err(`"${this.cur.v}" is not a Mendra word`, 'Use loop: loop x in list, loop i from 1 to 10, loop 3 times, loop while a < b.');
+    if (this.cur.k === 'id' && !KEYWORDS.has(this.cur.v) && (this.isAt(1, ':=') || this.isAt(1, ':'))) {
+      const n = this.lower('a name'); const ty = this.eat(':') ? this.typeRef() : null; this.need(':=', 'Make a name like this: total := 0');
+      const value = this.expr(); this.nl(); return this.node('let', at, { name: n.v, ty, value });
     }
     if (this.eat('give')) { const value = this.cur.k === 'nl' ? null : this.expr(); this.nl(); return this.node('give', at, { value }); }
     if (this.is('if')) return this.if_();
-    if (this.eat('for')) {
-      const n = this.lower('a name'); this.need('in'); const from = this.expr(); const to = this.eat('to') ? this.expr() : null;
-      return this.node('for', at, { name: n.v, from, to, body: this.block(() => this.stmt()) });
+    if (this.is('while')) this.err('Write "loop while"');
+    if (this.eat('loop')) {
+      const body = () => this.block(() => this.stmt());
+      if (this.eat('while')) { const cond = this.expr(); return this.node('while', at, { cond, body: body() }); }
+      if (this.cur.k === 'nl') return this.node('while', at, { cond: this.node('lit', at, { t: 'bool', v: 'true' }), body: body() });
+      if (this.cur.k === 'id' && !KEYWORDS.has(this.cur.v) && (this.isAt(1, 'in') || this.isAt(1, 'from'))) {
+        const n = this.lower('a name'), range = this.is('from'); this.p++; const from = this.expr(); let to = null;
+        if (range) { this.need('to', 'Write both ends, like loop i from 1 to 10.'); to = this.expr(); }
+        return this.node('for', at, { name: n.v, from, to, body: body() });
+      }
+      const count = this.expr(); this.need('times', 'A loop is one of: loop x in list, loop i from 1 to 10, loop 3 times, loop while a < b, or just loop.');
+      return this.node('for', at, { name: null, from: this.node('lit', at, { t: 'int', v: '1' }), to: count, body: body() });
     }
-    if (this.eat('while')) { const cond = this.expr(); return this.node('while', at, { cond, body: this.block(() => this.stmt()) }); }
     if (this.eat('match')) { const value = this.expr(); return this.node('match', at, { value, arms: this.block(() => this.arm()) }); }
     if (this.eat('say')) { const value = this.expr(); this.nl(); return this.node('say', at, { value }); }
     if (this.eat('fail')) { const value = this.expr(); this.nl(); return this.node('fail', at, { value }); }
@@ -279,7 +291,7 @@ class Parser {
     }
     const e = this.expr();
     for (const op of ['=', '+=', '-=']) if (this.is(op)) {
-      if (e.k !== 'name') this.err(e.k === 'field' ? 'Fields cannot be changed in place' : 'Only a var can be changed', e.k === 'field' ? 'Make a changed copy: user = user with (age: 31). For a fact, use correct.' : undefined);
+      if (e.k !== 'name') this.err(e.k === 'field' ? 'Fields cannot be changed in place' : 'Only a name can be changed', e.k === 'field' ? 'Make a changed copy: user = user with (age: 31). For a fact, use correct.' : undefined);
       this.p++; const value = this.expr(); this.nl();
       return this.node('assign', at, { name: e.name, value: op === '=' ? value : this.node('bin', at, { op: op[0], a: e, b: value }) });
     }
@@ -350,6 +362,8 @@ class Parser {
     if (++this.depth > 200) this.err('This expression is nested too deeply');
     try {
       if (this.eat('-')) return this.node('un', at, { op: '-', a: this.unary() });
+      if (this.eat('start')) return this.node('start', at, { a: this.unary() });
+      if (this.eat('wait')) return this.node('wait', at, { a: this.unary() });
       if (this.eat('try')) return this.node('try', at, { a: this.unary() });
       if (this.eat('old')) return this.node('old', at, { a: this.unary() });
       return this.postfix();

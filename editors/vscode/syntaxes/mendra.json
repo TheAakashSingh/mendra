@@ -4,6 +4,6 @@
   { "name": "constant.numeric.date.mendra", "match": "\\b\\d{4}-\\d{2}-\\d{2}\\b" },
   { "name": "constant.numeric.mendra", "match": "\\b\\d[\\d_]*(\\.\\d+)?( +[A-Z]{3}\\b)?" },
   { "name": "constant.language.mendra", "match": "\\b(true|false|nothing)\\b" },
-  { "name": "keyword.control.mendra", "match": "\\b(fun|give|let|var|if|else|then|for|in|to|while|match|type|choice|fact|decide|use|from|share|extern|pure|test|expect|say|fail|try|correct|because|stop|skip|and|or|not|is|old|with|otherwise|repair|affects|becomes|changes|when|pay|recover|notify|review|by|cannot|undo|silent)\\b" },
+  { "name": "keyword.control.mendra", "match": "\\b(fun|give|loop|times|start|wait|if|else|then|in|to|while|match|type|choice|fact|decide|use|from|share|extern|pure|test|expect|say|fail|try|correct|because|stop|skip|and|or|not|is|old|with|otherwise|repair|affects|becomes|changes|when|pay|recover|notify|review|by|cannot|undo|silent)\\b" },
   { "name": "entity.name.type.mendra", "match": "\\b\\p{Lu}[\\p{L}\\p{N}_]*" },
   { "name": "entity.name.function.mendra", "match": "\\b[\\p{Ll}_][\\p{L}\\p{N}_]*(?=\\()" } ] } } }

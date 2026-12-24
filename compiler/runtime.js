@@ -1,5 +1,4 @@
-// Mendra runtime. One self-contained function, so `mendra build` can put it inside the program it makes.
-// host = { say, ask?, today?, append?, files?, args?, serve?, clock?, random? }
+// The playground's runtime. Native programs use native/mendra.c, which must behave the same way.
 
 export function createRuntime(host = {}, files = []) {
   class Fail extends Error { constructor(m) { super(m); this.name = 'Fail'; } }
@@ -32,8 +31,8 @@ export function createRuntime(host = {}, files = []) {
   }
   class Day { constructor(n) { this.n = n; } }
   class Money { constructor(c, m) { this.c = c; this.m = m; } }
-  class Rec { constructor(t, f) { this.$t = t; this.f = f; } }
-  class Var { constructor(t, names, v) { this.$t = t; this.names = names; this.v = v; } }
+  class Rec { constructor(t, v) { this.t = t; this.v = v; } }
+  class Task { constructor(f) { try { this.value = f() ?? null; } catch (e) { if (!(e instanceof Fail)) throw e; this.error = e; } } }
   class Fact { constructor(t, id) { this.$t = t; this.id = id; } }
   class Json { constructor(v) { this.v = v; } }
   const hk = k => typeof k === 'object' ? show(k, true) : k;
@@ -43,6 +42,7 @@ export function createRuntime(host = {}, files = []) {
   const checkDay = d => { if (Math.abs(d.n) > 3e6) crash('This date is out of range'); return d; };
   const ZERO = new Set('BIF CLP DJF GNF JPY KMF KRW PYG RWF UGX VND VUV XAF XOF XPF'.split(' ')), THREE = new Set('BHD IQD JOD KWD LYD OMR TND'.split(' '));
   const places = c => ZERO.has(c) ? 0 : THREE.has(c) ? 3 : 2;
+  const LIMIT = 10n ** 18n; const big = (m, p) => m > LIMIT || m < -LIMIT ? crash('This amount of money became too large', p) : m;
   const money = s => {
     const [n, c] = s.split(' '), neg = n[0] === '-', [w, f = ''] = n.replace('-', '').split('.'), p = places(c);
     if (f.replace(/0+$/, '').length > p) crash(`${c} has only ${p} decimal places, so ${s} is not possible`);
@@ -71,8 +71,8 @@ export function createRuntime(host = {}, files = []) {
     if (v instanceof Dict) return '{' + [...v.table().values()].map(([k, x]) => show(k, true) + ': ' + show(x, true)).join(', ') + '}';
     if (v instanceof Day) return iso(v);
     if (v instanceof Money) return pretty(v);
-    if (v instanceof Rec) return v.$t + '(' + Object.entries(v.f).map(([k, x]) => k + ': ' + show(x, true)).join(', ') + ')';
-    if (v instanceof Var) return v.names.length ? v.$t + '(' + v.v.map(x => show(x, true)).join(', ') + ')' : v.$t;
+    if (v instanceof Rec) return v.t.name + (v.v.length ? '(' + v.v.map((x, i) => v.t.fields[i] + ': ' + show(x, true)).join(', ') + ')' : '');
+    if (v instanceof Task) return '<task>';
     if (v instanceof Fact) return v.$t + ' ' + v.id;
     if (v instanceof Json) return JSON.stringify(v.v);
     return String(v);
@@ -84,8 +84,7 @@ export function createRuntime(host = {}, files = []) {
     if (a instanceof Dict) { const x = new Map(a.table()), y = b.table(); if (x.size !== y.size) return false; for (const [k, v] of x) if (!y.has(k) || !eq(v[1], y.get(k)[1])) return false; return true; }
     if (a instanceof Day) return a.n === b.n;
     if (a instanceof Money) return a.c === b.c && a.m === b.m;
-    if (a instanceof Rec) return a.$t === b.$t && Object.keys(a.f).every(k => eq(a.f[k], b.f[k]));
-    if (a instanceof Var) return a.$t === b.$t && a.v.every((x, i) => eq(x, b.v[i]));
+    if (a instanceof Rec) return a.t === b.t && a.v.every((x, i) => eq(x, b.v[i]));
     if (a instanceof Fact) return a.$t === b.$t && a.id === b.id;
     if (a instanceof Json) return JSON.stringify(a.v) === JSON.stringify(b.v);
     return false;
@@ -93,15 +92,16 @@ export function createRuntime(host = {}, files = []) {
   const cmp = (a, b, p) => {
     if (a instanceof Day) return a.n - b.n;
     if (a instanceof Money) { same(a, b, p); return a.m < b.m ? -1 : a.m > b.m ? 1 : 0; }
+    if (typeof a === 'string' && /[\ud800-\udfff]/.test(a + b)) { const x = [...a], y = [...b]; for (let i = 0; i < x.length && i < y.length; i++) if (x[i] !== y[i]) return x[i].codePointAt(0) - y[i].codePointAt(0); return x.length - y.length; }
     return a < b ? -1 : a > b ? 1 : 0;
   };
+  const mod = (a, b, p) => { if (b === 0) crash('Cannot divide by zero', p); const m = a % b; return m !== 0 && (m < 0) !== (b < 0) ? m + b : m + 0; };
   const int = (n, p) => Number.isSafeInteger(n) ? n : crash('This whole number became too large', p);
   const jsonOut = v => {
     if (v === null || typeof v !== 'object') return v === undefined ? null : v;
     if (v instanceof List) return v.arr().map(jsonOut);
     if (v instanceof Dict) return Object.fromEntries([...v.table().values()].map(([k, x]) => [show(k), jsonOut(x)]));
-    if (v instanceof Rec) return Object.fromEntries(Object.entries(v.f).map(([k, x]) => [k, jsonOut(x)]));
-    if (v instanceof Var) return v.names.length ? { kind: v.$t, ...Object.fromEntries(v.names.map((k, i) => [k, jsonOut(v.v[i])])) } : v.$t;
+    if (v instanceof Rec) { const f = Object.fromEntries(v.v.map((x, i) => [v.t.fields[i], jsonOut(x)])); return v.t.choice ? (v.v.length ? { kind: v.t.name, ...f } : v.t.name) : f; }
     if (v instanceof Fact) return v.id;
     if (v instanceof Money) return plain(v);
     if (v instanceof Json) return v.v;
@@ -111,7 +111,8 @@ export function createRuntime(host = {}, files = []) {
   // ---- facts, decisions and repair ----
   const today = () => day(host.today ? host.today() : new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10));
   const factDecl = {}, decDecl = {};
-  let events, facts, standing, readers, repairReaders, lastHash, view = null, track = null, busy = null;
+  let events, facts, standing, readers, repairReaders, lastHash, view = null, track = null, busy = null, oldView = null;
+  const old = f => { const v = view; view = oldView; try { return f(); } finally { view = v; } };
   const reset = () => { events = []; facts = new Map(); standing = new Map(); readers = new Map(); repairReaders = new Map(); lastHash = '0'.repeat(64); };
   reset();
 
@@ -193,8 +194,7 @@ export function createRuntime(host = {}, files = []) {
   function evaluate(d, h, on) {
     const t0 = track, v0 = view; track = new Set(); view = null;
     try {
-      const X = { decided_on: on };
-      for (const r of d.rules) if (r.when(h, X)) return { outcome: r.o, reason: r.because(h, X), effects: tidy(r.effects(h, X)), parties: d.affects(h, X), reads: [...track] };
+      for (const r of d.rules) if (r.when(h, on)) return { outcome: r.o, reason: r.because(h, on), effects: tidy(r.effects(h, on)), parties: d.affects(h, on).arr(), reads: [...track] };
       crash(`${d.name} reached no outcome`);
     } finally { track = t0; view = v0; }
   }
@@ -236,7 +236,7 @@ export function createRuntime(host = {}, files = []) {
     const c = d.repairs.find(c => c.from.includes(was.outcome) && (c.to === 'same' ? now.outcome === was.outcome : now.outcome !== was.outcome && c.to.includes(now.outcome)));
     let effects, unplanned = false; const t0 = track; track = new Set(); let reads;
     try {
-      if (c) effects = tidy(c.effects(h, { decided_on: day(was.on), wrong_since: day(was.since), corrected_on: on }, f => { const v = view; view = viewAt; try { return f(); } finally { view = v; } }));
+      if (c) { oldView = viewAt; effects = tidy(c.effects(h, day(was.on), day(was.since), on)); }
       else { unplanned = true; effects = [effect('review', 'a person', null, `No repair is written for ${was.outcome} becomes ${now.outcome}`)]; }
       reads = [...track];
     } finally { track = t0; }
@@ -271,6 +271,14 @@ export function createRuntime(host = {}, files = []) {
   function* allEffects() { for (const e of events) if (e.type === 'repair' || (e.type === 'decision' && !e.cause)) for (let i = 0; i < e.effects.length; i++) yield { ...e.effects[i], id: e.seq * 1000 + i, e }; }
   const pick = (kind, party) => new List([...allEffects()].filter(x => x.kind === kind && (party === undefined || x.party === party)).map(x => kind === 'review' ? `${x.e.decision} ${x.e.subject}: ${x.party}${x.note ? ' - ' + x.note : ''}` : x.note));
 
+  const fill = (s, n, c) => { const k = n - [...s].length, f = [...c]; return k > 0 && f.length ? Array.from({ length: k }, (_, i) => f[i % f.length]).join('') : ''; };
+  let T = []; const wait = t => { if (t.error) throw t.error; return t.value; };
+  const toJson = v => { // maps keep the order they were made in
+    if (v instanceof List) return '[' + v.arr().map(toJson).join(',') + ']'; if (v instanceof Json) return JSON.stringify(v.v);
+    if (v instanceof Dict) return '{' + [...v.table().values()].map(([k, x]) => JSON.stringify(show(k)) + ':' + toJson(x)).join(',') + '}';
+    if (v instanceof Rec && (v.v.length || !v.t.choice)) return '{' + [...v.t.choice ? ['"kind":' + JSON.stringify(v.t.name)] : [], ...v.v.map((x, i) => JSON.stringify(v.t.fields[i]) + ':' + toJson(x))].join(',') + '}';
+    return JSON.stringify(jsonOut(v));
+  };
   const lists = l => l.arr();
   const std = {
     text: v => show(v), int: s => /^\s*[+-]?\d+\s*$/.test(s) && Number.isSafeInteger(+s) ? +s : null, float: s => s.trim() !== '' && /^[\s\d.eE+-]+$/.test(s) && Number.isFinite(+s) ? +s : null,
@@ -280,30 +288,31 @@ export function createRuntime(host = {}, files = []) {
     abs: x => x instanceof Money ? new Money(x.c, x.m < 0n ? -x.m : x.m) : Math.abs(x), min: (a, b) => cmp(b, a) < 0 ? b : a, max: (a, b) => cmp(b, a) > 0 ? b : a,
     sqrt: Math.sqrt, pow: Math.pow, sin: Math.sin, cos: Math.cos, log: Math.log, floor: x => int(Math.floor(x)), ceil: x => int(Math.ceil(x)), round: x => int(Math.sign(x) * Math.round(Math.abs(x)) + 0),
     range: (a, b) => { const o = []; for (let i = a; i <= b; i++) o.push(i); return new List(o); },
-    interest: (on, rate, from, to) => { const days = Math.max(0, to.n - from.n), [n, d] = ratio(rate); return new Money(on.c, div(on.m * n * BigInt(days), d * 365n)); },
-    to_json: v => JSON.stringify(jsonOut(v)), parse_json: s => { try { return new Json(JSON.parse(s)); } catch { throw new Fail('This text is not valid JSON'); } },
+    interest: (on, rate, from, to) => { const days = Math.max(0, to.n - from.n), [n, d] = ratio(rate); return new Money(on.c, big(div(on.m * n * BigInt(days), d * 365n))); },
+    to_json: v => toJson(v), parse_json: s => { try { return new Json(JSON.parse(s)); } catch { throw new Fail('This text is not valid JSON'); } },
     read_file: p => { if (!host.files) throw new Fail('Files are not available here'); try { return host.files.read(p); } catch (e) { throw new Fail(`Cannot read ${p}: ${e.code ?? e.message}`); } },
     write_file: (p, s) => { if (!host.files) throw new Fail('Files are not available here'); try { host.files.write(p, s); } catch (e) { throw new Fail(`Cannot write ${p}: ${e.code ?? e.message}`); } },
     file_exists: p => !!host.files?.exists(p),
-    serve: (port, f) => host.serve ? host.serve(port, q => { const r = f(new Rec('Request', { method: q.method, path: q.path, query: new Dict(new Map(Object.entries(q.query).map(([k, v]) => [k, [k, v]]))), body: q.body })); return r.f; }) : crash('This program cannot serve web pages here'),
+    serve: () => crash('The playground cannot serve web pages. It works on your computer.'),
+    fetch: () => { throw new Fail('Web calls do not work in the playground'); }, sleep: () => {}, env: () => null, wait_all: l => new List(l.arr().map(wait)),
     balance: (who, cur) => { let m = 0n; for (const x of allEffects()) if (x.amount && x.party === who) { const a = money(x.amount); if (a.c === cur) m += x.kind === 'pay' ? a.m : -a.m; } return new Money(cur, m); },
     notices: who => pick('notify', who), reviews: () => pick('review'), beyond_repair: () => pick('cannot'),
     recheck, history: () => new List(events.map(e => {
       const c = { fact: () => `recorded ${e.fact}`, correction: () => `${e.on} corrected ${e.fact}.${e.field} from ${e.from ?? 'nothing'} to ${e.to ?? 'nothing'}: ${e.why}`, decision: () => `${e.cause ? e.since : e.on} ${e.decision} ${e.subject} is ${e.outcome}: ${e.reason}`, repair: () => `${e.on} repaired ${e.decision} ${e.subject}: ${e.from} becomes ${e.to}`, recheck: () => `${e.on} rechecked everything: ${e.why}`, done: () => `finished instruction ${e.id}` };
       return c[e.type]();
     })),
-    instructions: () => { const s = settled(); return new List([...allEffects()].filter(x => !s.has(x.id) && x.kind !== 'cannot' && x.kind !== 'silent').map(x => new Rec('Instruction', { id: x.id, kind: x.kind, party: x.party, amount: x.amount ? money(x.amount) : null, note: x.note, about: `${x.e.decision} ${x.e.subject}` }))); },
+    instructions: () => { const s = settled(); return new List([...allEffects()].filter(x => !s.has(x.id) && x.kind !== 'cannot' && x.kind !== 'silent').map(x => new Rec(T.find(t => t.name === 'Instruction'), [x.id, x.kind, x.party, x.amount ? money(x.amount) : null, x.note, `${x.e.decision} ${x.e.subject}`]))); },
     mark_done: id => { if (![...allEffects()].some(x => x.id === id)) crash(`There is no instruction ${id}`); if (!settled().has(id)) atomic(() => emit({ type: 'done', id })); },
 
     Text_length: s => [...s].length, Text_upper: s => s.toUpperCase(), Text_lower: s => s.toLowerCase(), Text_trim: s => s.trim(), Text_split: (s, x) => new List(x === '' ? [...s] : s.split(x)), Text_contains: (s, x) => s.includes(x),
     Text_starts_with: (s, x) => s.startsWith(x), Text_ends_with: (s, x) => s.endsWith(x), Text_replace: (s, a, b) => a === '' ? s : s.split(a).join(b), Text_slice: (s, a, b) => [...s].slice(a, b).join(''), Text_chars: s => new List([...s]),
-    Text_lines: s => new List(s.split(/\r?\n/)), Text_repeat: (s, n) => n < 0 ? crash('repeat needs zero or more') : s.repeat(n), Text_pad_left: (s, n, c) => s.padStart(n, c), Text_pad_right: (s, n, c) => s.padEnd(n, c), Text_is_empty: s => s === '',
+    Text_lines: s => new List(s.split(/\r?\n/)), Text_repeat: (s, n) => n < 0 ? crash('repeat needs zero or more') : s.repeat(n), Text_pad_left: (s, n, c) => fill(s, n, c) + s, Text_pad_right: (s, n, c) => s + fill(s, n, c), Text_is_empty: s => s === '',
     List_length: l => l.n, List_is_empty: l => l.n === 0, List_first: l => l.n ? l.a[0] : null, List_last: l => l.n ? l.a[l.n - 1] : null, List_at: (l, i) => i >= 0 && i < l.n ? l.a[i] : null, List_add: (l, x) => l.add(x),
     List_map: (l, f) => new List(lists(l).map(x => f(x))), List_keep: (l, f) => new List(lists(l).filter(x => f(x))), List_fold: (l, z, f) => { for (const x of l) z = f(z, x); return z; }, List_each: (l, f) => { for (const x of l) f(x); },
     List_any: (l, f) => lists(l).some(x => f(x)), List_all: (l, f) => lists(l).every(x => f(x)), List_find: (l, f) => lists(l).find(x => f(x)) ?? null, List_contains: (l, x) => lists(l).some(y => eq(x, y)),
     List_sort: l => new List([...l].sort((a, b) => cmp(a, b))), List_sort_by: (l, f) => new List([...l].map(x => [f(x), x]).sort((a, b) => cmp(a[0], b[0])).map(x => x[1])), List_reverse: l => new List([...l].reverse()), List_join: (l, s) => lists(l).map(x => show(x)).join(s),
     List_slice: (l, a, b) => new List([...l].slice(a, b)), List_unique: l => { const s = new Dict(new Map()), m = s.table(), o = []; for (const x of l) { const k = typeof x === 'object' ? show(x, true) : x; if (!m.has(k)) { m.set(k, 1); o.push(x); } } return new List(o); },
-    List_total: (l, z) => { for (const x of l) z = z instanceof Money ? (same(z, x), new Money(z.c, z.m + x.m)) : z + x; return typeof z === 'number' && !Number.isFinite(z) ? crash('This total became too large') : z; },
+    List_total: (l, z) => { for (const x of l) z = z instanceof Money ? (same(z, x), new Money(z.c, big(z.m + x.m))) : z + x; return typeof z === 'number' && !Number.isFinite(z) ? crash('This total became too large') : z; },
     List_group_by: (l, f) => { const m = new Map(); for (const x of l) { const k = f(x), h = hk(k); if (!m.has(h)) m.set(h, [k, []]); m.get(h)[1].push(x); } for (const e of m.values()) e[1] = new List(e[1]); return new Dict(m); },
     Map_length: d => d.table().size, Map_get: (d, k) => d.table().get(hk(k))?.[1] ?? null, Map_put: (d, k, v) => d.put(k, v), Map_remove: (d, k) => d.without(k), Map_has: (d, k) => d.table().has(hk(k)), Map_keys: d => new List([...d.table().values()].map(x => x[0])), Map_values: d => new List([...d.table().values()].map(x => x[1])),
     Date_year: d => +iso(d).slice(0, -6), Date_month: d => +iso(d).slice(-5, -3), Date_day: d => +iso(d).slice(-2), Date_weekday: d => ['Thursday', 'Friday', 'Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday'][((d.n % 7) + 7) % 7],
@@ -313,11 +322,11 @@ export function createRuntime(host = {}, files = []) {
 
   return {
     std, show, eq, cmp, Fail, Crash, crash, load, sha256, events: () => events, standing: () => standing,
-    say: v => host.say(show(v)), list: a => new List(a), map: a => new Dict(new Map(a.map(([k, v]) => [hk(k), [k, v]]))), day, money, rec: (t, f) => new Rec(t, f), vari: (t, n, v) => new Var(t, n, v),
-    with: (r, f) => new Rec(r.$t, { ...r.f, ...f }), effect: (kind, party, amount, note) => { if (party !== '' && !party.trim()) crash('A party cannot be blank'); return effect(kind, party, amount, note); }, int,
-    addM: (a, b, p) => { same(a, b, p); return new Money(a.c, a.m + b.m); }, subM: (a, b, p) => { same(a, b, p); return new Money(a.c, a.m - b.m); }, mulM: (a, x) => { const [n, d] = ratio(x); return new Money(a.c, div(a.m * n, d)); },
-    divM: (a, x, p) => { const [n, d] = ratio(x); if (n === 0n) crash('Cannot divide by zero', p); return new Money(a.c, div(a.m * d, n)); }, ratioM: (a, b, p) => { same(a, b, p); if (b.m === 0n) crash('Cannot divide by zero', p); return Number(a.m) / Number(b.m); }, negM: a => new Money(a.c, -a.m),
-    addD: (d, n) => checkDay(new Day(d.n + n)), subD: (a, b) => a.n - b.n, div: (a, b, p) => b === 0 ? crash('Cannot divide by zero', p) : a / b, idiv: (a, b, p) => b === 0 ? crash('Cannot divide by zero', p) : int(Math.floor(a / b), p), mod: (a, b, p) => b === 0 ? crash('Cannot divide by zero', p) : a - b * Math.floor(a / b),
+    say: v => host.say(show(v)), list: a => new List(a), map: a => new Dict(new Map(a.map(([k, v]) => [hk(k), [k, v]]))), day, money, rec: (t, v) => new Rec(t, v), types: t => T = t, start: f => new Task(f), wait, old,
+    with: (r, l) => { const v = [...r.v]; for (const [i, x] of l) v[i] = x; return new Rec(r.t, v); }, effect: (kind, party, amount, note) => { if (party !== '' && !party.trim()) crash('A party cannot be blank'); return effect(kind, party, amount, note); }, int,
+    addM: (a, b, p) => { same(a, b, p); return new Money(a.c, big(a.m + b.m, p)); }, subM: (a, b, p) => { same(a, b, p); return new Money(a.c, big(a.m - b.m, p)); }, mulM: (a, x, p) => { const [n, d] = ratio(x); return new Money(a.c, big(div(a.m * n, d), p)); },
+    divM: (a, x, p) => { const [n, d] = ratio(x); if (n === 0n) crash('Cannot divide by zero', p); return new Money(a.c, big(div(a.m * d, n), p)); }, ratioM: (a, b, p) => { same(a, b, p); if (b.m === 0n) crash('Cannot divide by zero', p); return Number(a.m) / Number(b.m); }, negM: a => new Money(a.c, -a.m),
+    addD: (d, n) => checkDay(new Day(d.n + n)), subD: (a, b) => a.n - b.n, div: (a, b, p) => b === 0 ? crash('Cannot divide by zero', p) : a / b, idiv: (a, b, p) => Number.isInteger(a) && Number.isInteger(b) ? Number((BigInt(a) - BigInt(mod(a, b, p))) / BigInt(b)) : (b === 0 && crash('Cannot divide by zero', p), int(Math.floor(a / b), p)), mod, 
     concat: (a, b) => a.concat(b), at: (l, i, p) => i >= 0 && i < l.n ? l.a[i] : crash(`There is no item ${i} in a list of ${l.n} (counting starts at 0)`, p),
     rescue: (f, g) => { try { return f(); } catch (e) { if (e instanceof Fail) return g(e.message); throw e; } }, fail: m => { throw new Fail(m); }, some: (v, p) => v === null ? crash('This value is nothing now', p) : v,
     expect: (ok, src, p, a, b) => { if (!ok) crash(`Expected ${src}` + (a !== undefined ? `, but the left side is ${show(a, true)}${b !== undefined ? ` and the right side is ${show(b, true)}` : ''}` : ''), p); },

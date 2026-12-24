@@ -6,7 +6,7 @@ fact Claim
   patient: Text
   amount: Money
 
-let c = Claim("C1", patient: "Asha", amount: 500 USD)
+c := Claim("C1", patient: "Asha", amount: 500 USD)
 ```
 A fact has an id and is remembered. It cannot be changed in place. `Claim.find("C1")` and `Claim.all()` look facts up.
 

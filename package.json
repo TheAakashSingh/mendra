@@ -1,13 +1,15 @@
 {
   "name": "mendra",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "private": true,
   "description": "A general-purpose programming language where wrong decisions can be repaired.",
   "type": "module",
   "license": "Apache-2.0",
-  "bin": { "mendra": "src/cli.js" },
-  "exports": "./src/index.js",
-  "files": ["src", "examples", "docs", "LICENSE", "README.md", "CHANGELOG.md"],
-  "engines": { "node": ">=20" },
-  "scripts": { "test": "node --test" },
-  "keywords": ["programming-language", "compiler", "mendra"]
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "sh build.sh",
+    "test": "node --test"
+  }
 }

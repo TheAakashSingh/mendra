@@ -47,8 +47,8 @@ decide cover(claim: Claim) -> approve | reject | refer
       notify claim.policy.holder, "Claim {claim.id} is outside the cover dates."
       notify claim.hospital, "Claim {claim.id} is outside the cover dates."
 
-let policy = Policy("P1", holder: "Asha Rao", starts: 2026-01-01, ends: 2026-06-30)
-let claim = Claim("C1", policy: policy, hospital: "City Hospital", treated: 2026-07-10, amount: 40_000 INR)
+policy := Policy("P1", holder: "Asha Rao", starts: 2026-01-01, ends: 2026-06-30)
+claim := Claim("C1", policy: policy, hospital: "City Hospital", treated: 2026-07-10, amount: 40_000 INR)
 
 say "Claim C1: {cover(claim, on: 2026-07-15)}"
 say cover.reason(claim)
@@ -57,12 +57,12 @@ correct policy.ends to 2026-12-31 on 2026-09-13 because "The renewal was entered
 
 say "Claim C1 after the correction: {cover(claim)}"
 say "City Hospital is owed {balance("City Hospital", "INR")}"
-for line in history()
+loop line in history()
   say "  {line}"
 
 test "a late renewal is repaired with interest"
-  let p = Policy("T1", holder: "Asha", starts: 2026-01-01, ends: 2026-06-30)
-  let c = Claim("T1", policy: p, hospital: "City", treated: 2026-07-10, amount: 36_500 INR)
+  p := Policy("T1", holder: "Asha", starts: 2026-01-01, ends: 2026-06-30)
+  c := Claim("T1", policy: p, hospital: "City", treated: 2026-07-10, amount: 36_500 INR)
   expect cover(c, on: 2026-07-15) is reject
   correct p.ends to 2026-12-31 on 2026-08-14 because "Entered late"
   expect cover(c) is approve
@@ -70,8 +70,8 @@ test "a late renewal is repaired with interest"
   expect notices("Asha").length() == 1
 
 test "a wrong approval is recovered"
-  let p = Policy("T1", holder: "Asha", starts: 2026-01-01, ends: 2026-12-31)
-  let c = Claim("T1", policy: p, hospital: "City", treated: 2026-07-10, amount: 10_000 INR)
+  p := Policy("T1", holder: "Asha", starts: 2026-01-01, ends: 2026-12-31)
+  c := Claim("T1", policy: p, hospital: "City", treated: 2026-07-10, amount: 10_000 INR)
   expect cover(c, on: 2026-07-15) is approve
   correct c.treated to 2025-12-10 on 2026-08-01 because "Wrong year on the form"
   expect cover(c) is reject
@@ -79,8 +79,8 @@ test "a wrong approval is recovered"
   expect beyond_repair().length() == 1
 
 test "the money goes to the right hospital"
-  let p = Policy("T1", holder: "Asha", starts: 2026-01-01, ends: 2026-12-31)
-  let c = Claim("T1", policy: p, hospital: "City", treated: 2026-07-10, amount: 10_000 INR)
+  p := Policy("T1", holder: "Asha", starts: 2026-01-01, ends: 2026-12-31)
+  c := Claim("T1", policy: p, hospital: "City", treated: 2026-07-10, amount: 10_000 INR)
   expect cover(c) is approve
   correct c.hospital to "Lake" because "Two hospitals were mixed up"
   expect balance("City", "INR") == 0 INR

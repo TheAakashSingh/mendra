@@ -35,27 +35,27 @@ decide cover(claim: Claim) -> approve | reject
       notify claim.patient, "Claim {claim.id} was corrected."
       notify claim.hospital, "Claim {claim.id} is now {claim.amount}."
 
-let hospitals = ["City Hospital", "Lake Clinic", "North Care"]
+hospitals := ["City Hospital", "Lake Clinic", "North Care"]
 
 fun add_claims(policy: Policy, hospitals: List<Text>)
-  for i in 1 to 50
-    let c = Claim("C{i}", policy: policy, patient: "Patient {i}", hospital: hospitals[i % 3], treated: 2026-05-01 + i * 3, amount: (4_000 + i * 370) * 1 INR)
-    let first = cover(c, on: 2026-10-01)
+  loop i from 1 to 50
+    c := Claim("C{i}", policy: policy, patient: "Patient {i}", hospital: hospitals[i % 3], treated: 2026-05-01 + i * 3, amount: (4_000 + i * 370) * 1 INR)
+    first := cover(c, on: 2026-10-01)
 
 fun count_rejected() -> Int
   give Claim.all().keep(c => cover(c) is reject).length()
 
-let policy = Policy("P1", ends: 2026-06-30)
+policy := Policy("P1", ends: 2026-06-30)
 add_claims(policy, hospitals)
 say "Rejected before: {count_rejected()} of 50"
 correct policy.ends to 2026-08-31 on 2026-12-24 because "The policy was extended in June"
 say "Rejected after: {count_rejected()} of 50"
-for h in hospitals
+loop h in hospitals
   say "{h.pad_right(14)} {balance(h, "INR")}"
 say "Messages to send: {instructions().keep(i => i.kind == "notify").length()}"
 
 test "every claim ends up right"
-  let p = Policy("P1", ends: 2026-06-30)
+  p := Policy("P1", ends: 2026-06-30)
   add_claims(p, hospitals)
   expect count_rejected() == 30
   correct p.ends to 2026-08-31 on 2026-12-24 because "Extended"

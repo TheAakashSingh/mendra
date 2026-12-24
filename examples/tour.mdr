@@ -23,7 +23,7 @@ fun contact(u: User) -> Text
   give u.email.lower()
 
 fun parse_age(s: Text) -> Int!
-  let n = int(s)
+  n := int(s)
   if n is nothing
     fail "{s} is not a number"
   if n < 0
@@ -33,30 +33,30 @@ fun parse_age(s: Text) -> Int!
 fun first_or<T>(xs: List<T>, fallback: T) -> T
   give xs.first() else fallback
 
-let asha = User("Asha", 30)
-let older = asha with (age: 31, email: "ASHA@EXAMPLE.COM")
+asha := User("Asha", 30)
+older := asha with (age: 31, email: "ASHA@EXAMPLE.COM")
 say contact(asha)
 say contact(older)
 say older
 
-let shapes = [Circle(1.0), Box(2.0, 3.0), Dot]
+shapes := [Circle(1.0), Box(2.0, 3.0), Dot]
 say shapes.map(s => area(s))
 say shapes.map(area).total(0.0)
 
 say parse_age("41") else 0
 say parse_age("abc") else problem => problem.length()
 
-var counts: Map<Text, Int> = {}
-for word in "the cat and the dog and the bird".split(" ")
+counts: Map<Text, Int> := {}
+loop word in "the cat and the dog and the bird".split(" ")
   counts = counts.put(word, (counts.get(word) else 0) + 1)
 say counts
 
-for i in 1 to 5
+loop i from 1 to 5
   if i == 3
     skip
   say if i % 2 == 0 then "{i} is even" else "{i} is odd"
 
-let price = 1_250.50 USD
+price := 1_250.50 USD
 say price * 1.18
 say 2026-12-24 + 30
 say (2026-12-31 - 2026-12-24)
